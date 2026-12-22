@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+build/
+*.db
+*.sqlite
+*.sqlite3
+
+# Backup and temporary files
+*backup*
+*.bak*
+*.before-*
+backend/uploads/
