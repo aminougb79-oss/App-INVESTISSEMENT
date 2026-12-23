@@ -643,6 +643,12 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     e.preventDefault();
 
     const value = Number(depositAmount);
+    const token = localStorage.getItem("invest_token");
+
+    if (!token) {
+      setMessage("Da fatan sake shiga asusunka.");
+      return;
+    }
 
     if (!Number.isSafeInteger(value) || value < 1000 || value > 1000000) {
       setMessage("Dole kuɗin dépôt ya kasance daga 1,000 zuwa 1,000,000 FCFA.");
@@ -655,7 +661,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
           ? "Veuillez sélectionner un reçu avant d'envoyer la demande de dépôt."
           : language === "ar"
             ? "يرجى اختيار إيصال قبل إرسال طلب الإيداع."
-            : "Veuillez sélectionner un reçu avant d’envoyer la demande de dépôt."
+            : "Da fatan zaɓi hoton reçu kafin aika buƙatar dépôt."
       );
       return;
     }
@@ -666,9 +672,11 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     try {
       const response = await fetch(`${API}/deposits`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: token,
+        },
         body: JSON.stringify({
-          userId: user.id,
           amount: value,
           method: depositMethod,
         }),
@@ -677,17 +685,19 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || "Une erreur est survenue. wajen dépôt.");
+        throw new Error(result.message || "An samu matsala wajen aika dépôt.");
       }
 
       const formData = new FormData();
       formData.append("receipt", depositReceipt);
-      formData.append("userId", String(user.id));
 
       const uploadResponse = await fetch(
         `${API}/deposits/${result.depositId}/receipt`,
         {
           method: "POST",
+          headers: {
+            Authorization: token,
+          },
           body: formData,
         }
       );
@@ -708,7 +718,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
       setDepositReceipt(null);
     } catch (error) {
-      setMessage(error.message || "Erreur de connexion au serveur..");
+      setMessage(error.message || "Erreur de connexion au serveur.");
     } finally {
       setLoading(false);
     }
@@ -728,13 +738,19 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     setMessage("");
 
     try {
+      const token = localStorage.getItem("invest_token");
+
+      if (!token) {
+        throw new Error("Da fatan sake shiga asusunka.");
+      }
+
       const response = await fetch(`${API}/investments`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: user.id,
-          amount: value,
-        }),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: token,
+        },
+        body: JSON.stringify({ amount: value }),
       });
 
       const result = await response.json();
@@ -753,6 +769,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       );
       await loadInvestments(user.id);
       await loadWithdrawalEligibility(user.id);
+      await loadWallet();
     } catch (error) {
       setMessage(error.message || "Erreur de connexion au serveur.");
     } finally {

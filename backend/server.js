@@ -591,31 +591,48 @@ function readInvestmentSetting(key, fallback) {
 }
 
 // CREATE INVESTMENT
-app.post("/investments", (req, res) => {
+app.post("/investments", requireUser, (req, res) => {
+    let transactionStarted = false;
+
     try {
-        const userId = Number(req.body.userId);
+        const userId = Number(req.userId);
         const amount = Number(req.body.amount);
 
-        if (!Number.isInteger(userId) || userId <= 0 ||
-            !Number.isSafeInteger(amount) || amount <= 0) {
+        if (!Number.isSafeInteger(amount) || amount <= 0) {
             return res.status(400).json({
-                message: "Montant ou utilisateur invalide."
+                message: "Montant invalide."
             });
         }
 
-        if (!getUser(userId)) {
-            return res.status(404).json({ message: "Utilisateur introuvable." });
-        }
-
         const min = Number(readInvestmentSetting("min_investment", "2000"));
-        const max = Math.min(
-            1000000,
+        const max = Math.min(1000000,
             Number(readInvestmentSetting("max_investment", "1000000"))
         );
 
         if (amount < min || amount > max) {
             return res.status(400).json({
                 message: `Le montant doit être compris entre ${min} et ${max} FCFA.`
+            });
+        }
+
+        const walletQuery = db.prepare(
+            "SELECT id, balance FROM wallets WHERE user_id = ?"
+        );
+        walletQuery.bind([userId]);
+
+        let wallet = null;
+        if (walletQuery.step()) wallet = walletQuery.getAsObject();
+        walletQuery.free();
+
+        if (!wallet) {
+            return res.status(404).json({
+                message: "Wallet introuvable."
+            });
+        }
+
+        if (wallet.balance < amount) {
+            return res.status(400).json({
+                message: "Kuɗin Wallet bai isa ba. Da fatan ka ƙara kuɗi kafin saka jari."
             });
         }
 
@@ -648,28 +665,70 @@ app.post("/investments", (req, res) => {
             now.getTime() + durationDays * 24 * 60 * 60 * 1000
         ).toISOString();
 
+        db.run("BEGIN TRANSACTION");
+        transactionStarted = true;
+
+        db.run(
+            "UPDATE wallets SET balance = balance - ? WHERE user_id = ? AND balance >= ?",
+            [amount, userId, amount]
+        );
+
+        if (db.getRowsModified() !== 1) {
+            throw new Error("WALLET_BALANCE_CHANGED");
+        }
+
         db.run(`
             INSERT INTO investments
             (user_id, amount, tier, duration_days, weekly_profit_rate, maturity_date)
             VALUES (?, ?, ?, ?, ?, ?)
         `, [userId, amount, tier, durationDays, weeklyRate, maturityDate]);
 
+        const investmentResult = db.exec(
+            "SELECT last_insert_rowid() AS id"
+        );
+        const investmentId = investmentResult[0].values[0][0];
+
+        db.run(`
+            INSERT INTO wallet_ledger
+            (wallet_id, user_id, entry_type, direction, amount,
+             reference_type, reference_id, idempotency_key, description)
+            VALUES (?, ?, 'investment', 'debit', ?, 'investment', ?, ?, ?)
+        `, [
+            wallet.id,
+            userId,
+            amount,
+            investmentId,
+            `investment:${investmentId}:debit`,
+            "Kuɗin saka jari"
+        ]);
+
+        db.run("COMMIT");
+        transactionStarted = false;
         saveDatabase();
 
         res.status(201).json({
-            message: "Investissement de démonstration enregistré.",
+            message: "Investissement enregistré avec succès.",
             amount,
             tier,
             durationDays,
             weeklyProfitRate: weeklyRate,
             expectedWeeklyProfit: Math.round(amount * weeklyRate / 100),
             maturityDate,
+            walletBalance: wallet.balance - amount,
             demoOnly: true
         });
+
     } catch (error) {
+        if (transactionStarted) {
+            try { db.run("ROLLBACK"); } catch (_) {}
+        }
+
         console.error("CREATE INVESTMENT ERROR:", error);
-        res.status(500).json({
-            message: "Erreur lors de la création de l'investissement."
+
+        res.status(error.message === "WALLET_BALANCE_CHANGED" ? 400 : 500).json({
+            message: error.message === "WALLET_BALANCE_CHANGED"
+                ? "Kuɗin Wallet bai isa ba."
+                : "Erreur lors de la création de l'investissement."
         });
     }
 });
@@ -1409,16 +1468,14 @@ app.patch("/admin/deposits/:id", requireAdmin, (req, res) => {
         }
 
         const statement = db.prepare(
-            "SELECT status FROM deposits WHERE id = ?"
+            "SELECT id, user_id, amount, status FROM deposits WHERE id = ?"
         );
-
         statement.bind([depositId]);
-        let deposit = null;
 
+        let deposit = null;
         if (statement.step()) {
             deposit = statement.getAsObject();
         }
-
         statement.free();
 
         if (!deposit) {
@@ -1433,24 +1490,78 @@ app.patch("/admin/deposits/:id", requireAdmin, (req, res) => {
             });
         }
 
-        db.run(`
-            UPDATE deposits
-            SET status = ?, reviewed_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-        `, [status, depositId]);
+        db.run("BEGIN TRANSACTION");
 
-        saveDatabase();
+        try {
+            db.run(`
+                UPDATE deposits
+                SET status = ?, reviewed_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status = 'pending'
+            `, [status, depositId]);
+
+            if (db.getRowsModified() !== 1) {
+                throw new Error("An riga an canza matsayin deposit");
+            }
+
+            if (status === "approved") {
+                db.run(
+                    "INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)",
+                    [deposit.user_id]
+                );
+
+                const walletStatement = db.prepare(
+                    "SELECT id FROM wallets WHERE user_id = ?"
+                );
+                walletStatement.bind([deposit.user_id]);
+
+                let wallet = null;
+                if (walletStatement.step()) {
+                    wallet = walletStatement.getAsObject();
+                }
+                walletStatement.free();
+
+                if (!wallet) {
+                    throw new Error("Ba a sami Wallet na mai amfani ba");
+                }
+
+                db.run(
+                    "UPDATE wallets SET balance = balance + ? WHERE id = ?",
+                    [deposit.amount, wallet.id]
+                );
+
+                db.run(`
+                    INSERT INTO wallet_ledger
+                    (wallet_id, user_id, entry_type, direction, amount,
+                     reference_type, reference_id, idempotency_key, description)
+                    VALUES (?, ?, 'deposit', 'credit', ?, 'deposit', ?, ?, ?)
+                `, [
+                    wallet.id,
+                    deposit.user_id,
+                    deposit.amount,
+                    depositId,
+                    "deposit:" + depositId + ":credit",
+                    "Deposit da Admin ya amince da shi"
+                ]);
+            }
+
+            db.run("COMMIT");
+            saveDatabase();
+        } catch (transactionError) {
+            try {
+                db.run("ROLLBACK");
+            } catch (_) {}
+            throw transactionError;
+        }
 
         res.json({
             message: status === "approved"
-                ? "An amince da bukatar dépôt"
+                ? "An amince da bukatar dépôt kuma an saka kuɗin a Wallet"
                 : "An ki amincewa da bukatar dépôt",
             depositId,
             status,
             demoOnly: true,
-            walletCredited: false
+            walletCredited: status === "approved"
         });
-
     } catch (error) {
         console.error("DEPOSIT REVIEW ERROR:", error);
         res.status(500).json({
@@ -1458,7 +1569,6 @@ app.patch("/admin/deposits/:id", requireAdmin, (req, res) => {
         });
     }
 });
-
 
 // ADMIN: ALL DEPOSIT REQUESTS
 app.get("/admin/deposits", requireAdmin, (req, res) => {
@@ -1562,17 +1672,11 @@ app.get("/admin/deposits/:id/receipt", requireAdmin, (req, res) => {
 
 // DEPOSIT ROUTES
 
-app.post("/deposits", (req, res) => {
+app.post("/deposits", requireUser, (req, res) => {
     try {
-        const { userId, amount, method } = req.body;
-
-        const id = Number(userId);
-        const value = Number(amount);
-        const paymentMethod = String(method || "").toLowerCase();
-
-        if (!Number.isInteger(id) || id <= 0) {
-            return res.status(400).json({ message: "User ID bai dace ba" });
-        }
+        const id = req.userId;
+        const value = Number(req.body.amount);
+        const paymentMethod = String(req.body.method || "").toLowerCase();
 
         if (!Number.isInteger(value) || value < 1000 || value > 1000000) {
             return res.status(400).json({
@@ -1586,14 +1690,6 @@ app.post("/deposits", (req, res) => {
             });
         }
 
-        const userCheck = db.exec(
-            "SELECT id FROM users WHERE id = " + id
-        );
-
-        if (!userCheck.length || !userCheck[0].values.length) {
-            return res.status(404).json({ message: "Ba a sami mai amfani ba" });
-        }
-
         db.run(
             "INSERT INTO deposits (user_id, amount, method) VALUES (?, ?, ?)",
             [id, value, paymentMethod]
@@ -1601,7 +1697,6 @@ app.post("/deposits", (req, res) => {
 
         const result = db.exec("SELECT last_insert_rowid() AS id");
         const depositId = result[0].values[0][0];
-
         saveDatabase();
 
         res.status(201).json({
@@ -1611,13 +1706,13 @@ app.post("/deposits", (req, res) => {
             method: paymentMethod,
             status: "pending"
         });
-
     } catch (error) {
         console.error("DEPOSIT ERROR:", error);
-        res.status(500).json({ message: "An samu kuskure wajen aika bukatar" });
+        res.status(500).json({
+            message: "An samu kuskure wajen aika bukatar"
+        });
     }
 });
-
 
 app.get("/test-receipt-route", (req, res) => {
     res.json({
@@ -1625,8 +1720,9 @@ app.get("/test-receipt-route", (req, res) => {
     });
 });
 
-app.post("/deposits/:depositId/receipt", (req, res) => {
+app.post("/deposits/:depositId/receipt", requireUser, (req, res) => {
     console.log("UPLOAD RECEIPT ROUTE HIT:", req.params.depositId);
+
     uploadReceipt.single("receipt")(req, res, (uploadError) => {
         if (uploadError) {
             return res.status(400).json({
@@ -1636,13 +1732,12 @@ app.post("/deposits/:depositId/receipt", (req, res) => {
 
         try {
             const depositId = Number(req.params.depositId);
-            const userId = Number(req.body?.userId);
+            const userId = req.userId;
 
-            if (!Number.isInteger(depositId) || depositId <= 0 ||
-                !Number.isInteger(userId) || userId <= 0) {
+            if (!Number.isInteger(depositId) || depositId <= 0) {
                 if (req.file) fs.unlinkSync(req.file.path);
                 return res.status(400).json({
-                    message: "Deposit ID ko User ID bai dace ba."
+                    message: "Deposit ID bai dace ba."
                 });
             }
 
@@ -1655,25 +1750,24 @@ app.post("/deposits/:depositId/receipt", (req, res) => {
             const check = db.prepare(
                 "SELECT id FROM deposits WHERE id = ? AND user_id = ? AND status = 'pending'"
             );
-
             check.bind([depositId, userId]);
             const exists = check.step();
             check.free();
 
             if (!exists) {
-                fs.unlinkSync(req.file.path);
+                if (req.file && fs.existsSync(req.file.path)) {
+                    fs.unlinkSync(req.file.path);
+                }
                 return res.status(404).json({
                     message: "Aucune demande de dépôt en attente de vérification n’a été trouvée."
                 });
             }
 
             const receiptPath = path.relative(__dirname, req.file.path);
-
             db.run(
-                "UPDATE deposits SET receipt_path = ? WHERE id = ? AND user_id = ?",
+                "UPDATE deposits SET receipt_path = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
                 [receiptPath, depositId, userId]
             );
-
             saveDatabase();
 
             res.json({
@@ -1681,7 +1775,6 @@ app.post("/deposits/:depositId/receipt", (req, res) => {
                 depositId,
                 status: "pending"
             });
-
         } catch (error) {
             if (req.file && fs.existsSync(req.file.path)) {
                 fs.unlinkSync(req.file.path);
@@ -1695,33 +1788,27 @@ app.post("/deposits/:depositId/receipt", (req, res) => {
     });
 });
 
-app.get("/deposits/:userId", (req, res) => {
+app.get("/deposits/:userId", requireUser, (req, res) => {
     try {
-        const userId = Number(req.params.userId);
-
-        if (!Number.isInteger(userId) || userId <= 0) {
-            return res.status(400).json({ message: "User ID bai dace ba" });
-        }
+        const userId = req.userId;
 
         const statement = db.prepare(
             "SELECT id, amount, method, status, created_at FROM deposits WHERE user_id = ? ORDER BY id DESC"
         );
-
         statement.bind([userId]);
 
         const deposits = [];
-
         while (statement.step()) {
             deposits.push(statement.getAsObject());
         }
 
         statement.free();
-
         res.json({ deposits });
-
     } catch (error) {
         console.error("DEPOSIT HISTORY ERROR:", error);
-        res.status(500).json({ message: "An samu kuskure wajen duba tarihin" });
+        res.status(500).json({
+            message: "An samu kuskure wajen duba tarihin"
+        });
     }
 });
 
