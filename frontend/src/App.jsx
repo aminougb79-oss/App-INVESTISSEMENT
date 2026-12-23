@@ -22,9 +22,12 @@ function App() {
   const [referralCode, setReferralCode] = useState("");
   const [amount, setAmount] = useState("");
   const [investments, setInvestments] = useState([]);
+  const [availableProfit, setAvailableProfit] = useState(0);
+  const [profitHistory, setProfitHistory] = useState([]);
   const [wallet, setWallet] = useState(null);
   const [language, setLanguage] = useState(() => {
-    return localStorage.getItem("invest_language") || "ha";
+    const savedLanguage = localStorage.getItem("invest_language");
+    return savedLanguage === "ar" ? "ar" : "fr";
   });
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
@@ -95,6 +98,9 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     max_investment: "1000000",
     profit_rate: "0",
     profit_period: "monthly",
+    p1_profit_rate: "0",
+    p2_profit_rate: "0",
+    p3_profit_rate: "0",
     nita_name: "",
     nita_account: "",
     amana_name: "",
@@ -103,151 +109,6 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     amana_enabled: "1",
   });
   const words = {
-    ha: {
-      dashboard: "Babban shafin asusunka",
-      welcome: "Barka da zuwa",
-      phone: "Lambar waya",
-      password: "Password",
-      login: "Shiga account",
-      capital: "Jimillar jarinka",
-      invested: "Kuɗin da ka saka",
-      profit: "Ribar gwaji",
-      add: "Saka Jari",
-      amount: "Shigar da adadin kuɗi",
-      minimum: "Mafi ƙarancin jari: 2,000 FCFA",
-      submit: "Ajiye jarin",
-      history: "Tarihin saka jari",
-      empty: "Babu wani jari tukuna",
-      logout: "Fita daga account",
-      notice: "Bayanan gwaji ne kawai",
-      admin: "Shafin Admin",
-      adminLogin: "Shiga Admin",
-      adminPassword: "Kalmar sirrin Admin",
-      users: "Masu amfani",
-      totalInvestments: "Yawan saka jari",
-      totalCapital: "Jimillar jarin gwaji",
-      userList: "Jerin masu amfani",
-      viewHistory: "Duba tarihin jari",
-      back: "Komawa",
-      adminLogout: "Fita daga Admin",
-      noUsers: "Babu masu amfani",
-      searchUsers: "Nemo da suna ko lambar waya",
-      noResults: "Ba a sami mai amfani da wannan binciken ba",
-      count: "Yawan jarinsa",
-      withdrawal: "Neman cire kuɗi",
-      withdrawAmount: "Adadin kuɗin da kake nema",
-      method: "Hanyar karɓar kuɗi",
-      nita: "nita",
-      amana: "amana",
-      accountNumber: "Lambar asusu ko waya",
-      requestWithdrawal: "Aika buƙatar cire kuɗi",
-      withdrawalHistory: "Tarihin buƙatun cire kuɗi",
-      pending: "Ana jira",
-      approved: "An amince",
-      rejected: "An ƙi",
-      noWithdrawals: "Babu buƙatar cire kuɗi tukuna",
-      adminWithdrawals: "Buƙatun cire kuɗi",
-      approve: "Amince",
-      reject: "Ƙi amincewa",
-      noRequests: "Babu buƙatun cire kuɗi",
-      deposit: "Saka kuɗi",
-      investTitle: "Saka jari",
-      withdrawTitle: "Cire kuɗi",
-      searchTitle: "Bincike",
-      communityTitle: "Al'umma",
-      profileTitle: "Bayanan asusu",
-      settingsTitle: "Saituna",
-      language: "Harshe",
-      home: "Gida",
-      historyNav: "Tarihi",
-      profileNav: "Asusu",
-      settingsNav: "Saituna",
-      depositIntro: "Saka kuɗi cikin asusunka.",
-      depositAmount: "Adadin kuɗin da za ka saka",
-      choosePayment: "Zaɓi hanyar biyan kuɗi",
-      chooseReceipt: "Zaɓi shaidar biyan kuɗi",
-      continue: "Ci gaba",
-      searchPlaceholder: "Nemo adadin kuɗi ko lambar asusu...",
-      investmentExample: "Misalin lissafin jari",
-      demoWarning: "Gwaji ne kawai. Ba a aika kuɗi na gaske.",
-      totalBalance: "Jimillar kuɗin asusunka",
-      dashboardSubtitle: "Babban shafin asusunka",
-      accountActions: "Ayyukan asusunka",
-      paymentChosen: "Hanyar da ka zaɓa",
-      amountEntered: "Adadin da ka shigar",
-      example: "Misali",
-      principal: "Jari",
-      example20: "Misalin 20%",
-      exampleTotal: "Jimilla a misali",
-      testCalculation: "Wannan lissafin gwaji ne kawai. Ba garantin riba ba ne.",
-      withdrawEligibility: "Cancantar cire kuɗi",
-      withdrawMinimum: "Mafi ƙarancin cire kuɗi: 1,000 FCFA",
-      waitingTime: "Lokacin jira:",
-      days: "kwanaki",
-      eligibleDate: "Ranar cancanta:",
-      waitingComplete: "Lokacin jira ya cika.",
-      waitingIncomplete: "Lokacin jira bai cika ba tukuna.",
-      noInvestmentData: "Ba a sami bayanan jari ba.",
-      foundInvestments: "Jarin da aka nema",
-      withdrawalRequests: "Buƙatun cire kuɗi",
-      receiverNumber: "Lambar mai karɓa:",
-      paymentMethodLabel: "Hanyar karɓar kuɗi:",
-      statusLabelText: "Matsayi:",
-      waitingAdmin: "Buƙatarka tana jiran Admin ya tantance ta.",
-      withdrawApproved: "An amince da buƙatarka. Ana jiran aika kuɗi.",
-      withdrawPaid: "An aika kuɗin. Duba asusunka.",
-      withdrawRejected: "An ƙi buƙatarka. Tuntuɓi Admin.",
-      unknownStatus: "Ba a san matsayin buƙatar ba.",
-      communityIntro: "Ku kasance tare da al'ummar APP INVESTISSEMENT.",
-      whatsappInfo: "Za a saka link ɗin WhatsApp Group nan bayan kammala app.",
-      telegramInfo: "Za a saka link ɗin Telegram Group nan bayan kammala app.",
-      comingSoon: "Link zai zo nan gaba",
-      adminSettingsTitle: "Saitunan APP INVESTISSEMENT",
-      investmentLimits: "Iyakar jarin",
-      minInvestmentLabel: "Mafi ƙarancin jari (FCFA)",
-      maxInvestmentLabel: "Mafi yawan jari (FCFA)",
-      profitSettings: "Tsarin riba",
-      profitRateLabel: "Adadin riba (%)",
-      profitPeriodLabel: "Lokacin lissafin riba",
-      monthly: "Kowane wata",
-      quarterly: "Kowane watanni 3",
-      annually: "Kowace shekara",
-      enableNita: "Kunna biyan kuɗi ta NITA",
-      nitaDetails: "Bayanan NITA",
-      nitaAccountName: "Sunan mai asusu NITA",
-      nitaAccountNumber: "Lambar asusu NITA",
-      enableAmana: "Kunna biyan kuɗi ta AMANA",
-      amanaDetails: "Bayanan AMANA",
-      amanaAccountName: "Sunan mai asusu AMANA",
-      amanaAccountNumber: "Lambar asusu AMANA",
-      saveSettings: "Ajiye saituna",
-      adminHome: "Gida",
-      adminUsers: "Masu amfani",
-      adminDeposits: "Buƙatun dépôt",
-      adminWithdrawals: "Buƙatun retrait",
-      adminInvestments: "Jari",
-      adminReports: "Rahotanni",
-      depositRequests: "Buƙatun ajiya",
-      noDepositRequests: "Babu buƙatun ajiya a yanzu.",
-      phoneLabel: "Lambar waya",
-      amountLabel: "Adadi",
-      paymentMethod: "Hanyar biya",
-      requestDate: "Ranar buƙata",
-      receiptLabel: "Rasit",
-      receiptUploaded: "An ɗora rasit",
-      noReceipt: "Babu rasit",
-      viewReceipt: "Duba rasit",
-      approveAction: "Amincewa",
-      rejectAction: "Ƙi amincewa",
-      markPaid: "An biya kuɗi",
-      adminSettings: "Saituna",
-      register: "Yi rajista",
-      createAccount: "Buɗe sabon asusu",
-      fullName: "Cikakken suna",
-      referralCode: "Lambar gayyata (idan kana da ita)",
-      backToLogin: "Komawa shiga account",
-      yourReferralCode: "Lambar gayyatarka",
-    },
     fr: {
       dashboard: "Tableau de bord",
       welcome: "Bienvenue",
@@ -540,7 +401,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     },
   };
 
-  const t = words[language] || words.ha;
+  const t = words[language] || words.fr;
   useEffect(() => {
     localStorage.setItem("invest_language", language);
 
@@ -572,15 +433,15 @@ const [depositReceipt, setDepositReceipt] = useState(null);
   async function copyReferralLink() {
     const link = getReferralLink();
     if (!link) {
-      setMessage("Ba a samu lambar gayyata ba. Ka sake shiga account.");
+      setMessage("Code de parrainage introuvable. Veuillez vous reconnecter.");
       return;
     }
 
     try {
       await navigator.clipboard.writeText(link);
-      setMessage("An kwafi link ɗin gayyatarka cikin nasara!");
+      setMessage("Lien de parrainage copié avec succès !");
     } catch {
-      setMessage("An kasa kwafi link ɗin. Gwada sake buɗe app.");
+      setMessage("Impossible de copier le lien. Veuillez réessayer.");
     }
   }
 
@@ -588,11 +449,11 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     const link = getReferralLink();
 
     if (!link) {
-      setMessage("Ba a samu lambar gayyata ba. Ka sake shiga account.");
+      setMessage("Code de parrainage introuvable. Veuillez vous reconnecter.");
       return;
     }
 
-    const message = `${t.inviteMessage || "Ka yi rajista ta wannan link:"} ${link}`;
+    const message = `${t.inviteMessage || "Inscrivez-vous avec ce lien :"} ${link}`;
 
     if (navigator.share) {
       try {
@@ -603,7 +464,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
         });
       } catch (error) {
         if (error.name !== "AbortError") {
-          setMessage("An kasa raba link ɗin.");
+          setMessage("Impossible de partager le lien.");
         }
       }
     } else {
@@ -626,10 +487,10 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || "An kasa shiga account");
+        throw new Error(result.message || "Échec de la connexion.");
       }
 
-      if (!result.token) throw new Error("Ba a samu token na tsaro ba.");
+      if (!result.token) throw new Error("Jeton de sécurité introuvable.");
       setUser(result.user);
       localStorage.setItem("invest_user", JSON.stringify(result.user));
       localStorage.setItem("invest_token", result.token);
@@ -639,10 +500,10 @@ const [depositReceipt, setDepositReceipt] = useState(null);
           ? "Connexion réussie !"
           : language === "ar"
             ? "تم تسجيل الدخول بنجاح!"
-            : "An shiga cikin nasara!"
+            : "Connexion réussie !"
       );
     } catch (error) {
-      setMessage(error.message || "Matsalar haɗin server");
+      setMessage(error.message || "Erreur de connexion au serveur.");
     } finally {
       setLoading(false);
     }
@@ -684,7 +545,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
         `${result.message} ${t.yourReferralCode}: ${result.referralCode || ""}`
       );
     } catch (error) {
-      setMessage(error.message || "Matsalar haɗin server");
+      setMessage(error.message || "Erreur de connexion au serveur.");
     } finally {
       setLoading(false);
     }
@@ -700,6 +561,8 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       }
 
       setInvestments(result.investments || []);
+      setAvailableProfit(Number(result.availableProfit || 0));
+      setProfitHistory(result.profitHistory || []);
     } catch (error) {
       setMessage(error.message);
     }
@@ -711,7 +574,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || "Ba a iya karanta buƙatun ba");
+        throw new Error(result.message || "Impossible de charger les demandes.");
       }
 
       setWithdrawals(result.withdrawals || []);
@@ -724,7 +587,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     try {
       const response = await fetch(`${API}/withdrawal-eligibility/${userId}`);
       const result = await response.json();
-      if (!response.ok) throw new Error(result.message || "Ba a iya karanta ranar cire kuɗi ba");
+      if (!response.ok) throw new Error(result.message || "Impossible de charger les conditions de retrait.");
       setWithdrawalEligibility(result);
     } catch (error) {
       setMessage(error.message);
@@ -792,7 +655,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
           ? "Veuillez sélectionner un reçu avant d'envoyer la demande de dépôt."
           : language === "ar"
             ? "يرجى اختيار إيصال قبل إرسال طلب الإيداع."
-            : "Da fatan zaɓi reçu kafin aika buƙatar dépôt."
+            : "Veuillez sélectionner un reçu avant d’envoyer la demande de dépôt."
       );
       return;
     }
@@ -814,7 +677,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || "An samu matsala wajen dépôt.");
+        throw new Error(result.message || "Une erreur est survenue. wajen dépôt.");
       }
 
       const formData = new FormData();
@@ -832,7 +695,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       const uploadResult = await uploadResponse.json();
 
       if (!uploadResponse.ok) {
-        throw new Error(uploadResult.message || "An kasa aika reçu.");
+        throw new Error(uploadResult.message || "Impossible d’envoyer le reçu.");
       }
 
       setMessage(
@@ -845,7 +708,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
       setDepositReceipt(null);
     } catch (error) {
-      setMessage(error.message || "Matsalar haɗin server.");
+      setMessage(error.message || "Erreur de connexion au serveur..");
     } finally {
       setLoading(false);
     }
@@ -857,7 +720,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     const value = Number(amount);
 
     if (!Number.isSafeInteger(value) || value < 2000) {
-      setMessage("Mafi ƙarancin jari shi ne 2,000 FCFA.");
+      setMessage("L’investissement minimum est de 2 000 FCFA.");
       return;
     }
 
@@ -877,7 +740,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || "An samu matsala");
+        throw new Error(result.message || "Une erreur est survenue.");
       }
 
       setAmount("");
@@ -886,12 +749,81 @@ const [depositReceipt, setDepositReceipt] = useState(null);
           ? "Votre investissement de démonstration a été enregistré avec succès."
           : language === "ar"
             ? "تم تسجيل استثمارك التجريبي بنجاح."
-            : "An adana jarin gwaji cikin nasara!"
+            : "Votre investissement de démonstration a été enregistré avec succès."
       );
       await loadInvestments(user.id);
       await loadWithdrawalEligibility(user.id);
     } catch (error) {
-      setMessage(error.message || "Matsalar haɗin server");
+      setMessage(error.message || "Erreur de connexion au serveur.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function requestProfitWithdrawal() {
+    if (accountNumber.trim().length < 5) {
+      setMessage("Veuillez saisir un numéro NITA ou AMANA valide.");
+      return;
+    }
+    if (Number(availableProfit) <= 0) {
+      setMessage("Aucun bénéfice hebdomadaire disponible.");
+      return;
+    }
+    setLoading(true);
+    setMessage("");
+    try {
+      const response = await fetch(`${API}/profit-withdrawals`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: user.id,
+          method: withdrawMethod,
+          accountNumber: accountNumber.trim()
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || "Échec de la demande.");
+      setMessage(result.message || "Demande envoyée.");
+      await loadInvestments(user.id);
+      await loadWithdrawals(user.id);
+    } catch (error) {
+      setMessage(error.message || "Erreur de connexion.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function requestPrincipalWithdrawal() {
+    if (accountNumber.trim().length < 5) {
+      setMessage("Veuillez saisir un numéro NITA ou AMANA valide.");
+      return;
+    }
+
+    setLoading(true);
+    setMessage("");
+
+    try {
+      const response = await fetch(`${API}/principal-withdrawals`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: user.id,
+          method: withdrawMethod,
+          accountNumber: accountNumber.trim()
+        })
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || "Échec de la demande.");
+      }
+
+      setMessage(result.message || "Demande de retrait envoyée.");
+      await loadInvestments(user.id);
+      await loadWithdrawals(user.id);
+    } catch (error) {
+      setMessage(error.message || "Erreur de connexion.");
     } finally {
       setLoading(false);
     }
@@ -905,7 +837,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     if (!Number.isSafeInteger(value) || value < 1000) {
       setMessage(language === "fr" ? "Le retrait minimum est de 1 000 FCFA." :
         language === "ar" ? "الحد الأدنى للسحب هو 1000 فرنك." :
-        "Mafi ƙarancin cire kuɗi shi ne 1,000 FCFA.");
+        "Le retrait minimum est de 1 000 FCFA.");
       return;
     }
 
@@ -932,7 +864,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || "Buƙatar cire kuɗi ta kasa");
+        throw new Error(result.message || "Échec de la demande de retrait.");
       }
 
       setWithdrawAmount("");
@@ -977,15 +909,15 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       const result = await response.json();
 
       if (!response.ok) {
-        throw new Error(result.message || "Admin login ya kasa");
+        throw new Error(result.message || "Échec de la connexion administrateur.");
       }
 
       setAdminToken(result.token);
       setAdminPassword("");
       await loadAdminData(result.token);
-      setMessage(result.message || "An shiga Admin cikin nasara!");
+      setMessage(result.message || "Connexion administrateur réussie !");
     } catch (error) {
-      setMessage(error.message || "Matsalar shiga Admin");
+      setMessage(error.message || "Erreur de connexion à l’espace administrateur.");
     } finally {
       setLoading(false);
     }
@@ -1004,7 +936,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
       if (!response.ok) {
         const result = await response.json();
-        throw new Error(result.message || "An kasa buɗe rasit");
+        throw new Error(result.message || "Impossible d’ouvrir le reçu.");
       }
 
       const blob = await response.blob();
@@ -1013,13 +945,13 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
       if (!newWindow) {
         URL.revokeObjectURL(url);
-        throw new Error("An hana buɗe sabon shafi. Ka ba browser izini.");
+        throw new Error("La nouvelle fenêtre a été bloquée. Veuillez autoriser les fenêtres contextuelles.");
       }
 
       newWindow.location.href = url;
-      setMessage("An buɗe rasit.");
+      setMessage("Reçu ouvert.");
     } catch (error) {
-      setMessage(error.message || "Matsalar buɗe rasit");
+      setMessage(error.message || "Erreur lors de l’ouverture du reçu.");
     }
   }
 
@@ -1055,11 +987,11 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     }
 
     if (!withdrawalsResponse.ok) {
-      throw new Error(withdrawalData.message || "Ba a iya karanta buƙatun cire kuɗi ba");
+      throw new Error(withdrawalData.message || "Impossible de charger les demandes de retrait.");
     }
 
     if (!settingsResponse.ok) {
-      throw new Error(settingsData.message || "Ba a iya karɓo saitunan ba");
+      throw new Error(settingsData.message || "Impossible de charger les paramètres.");
     }
 
     setAdminSettings((previous) => ({
@@ -1085,7 +1017,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
         "Content-Type": "application/json",
         Authorization: adminToken,
       },
-      body: JSON.stringify(adminSettings),
+      body: JSON.stringify({ settings: adminSettings }),
     });
 
     const data = await response.json();
@@ -1135,7 +1067,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
     if (status === "paid") {
       const confirmed = window.confirm(
-        "Ka tabbatar an aika kuɗin zuwa lambar karɓar kuɗin da aka nuna?"
+        "Confirmez-vous que le paiement a été envoyé au numéro indiqué ?"
       );
 
       if (!confirmed) return;
@@ -1410,13 +1342,13 @@ const [depositReceipt, setDepositReceipt] = useState(null);
   <div className="community-card invite-card">
     <h3>
       {language === "fr" ? "Inviter des amis" :
-       language === "ar" ? "دعوة الأصدقاء" : "Gayyaci Abokai"}
+       language === "ar" ? "دعوة الأصدقاء" : "Inviter des amis"}
     </h3>
 
     <p>
       {language === "fr" ? "Partagez votre lien personnel avec vos amis." :
        language === "ar" ? "شارك رابط دعوتك الشخصي مع أصدقائك." :
-       "Raba link ɗinka na musamman tare da abokanka."}
+       "Partagez votre lien personnel avec vos amis."}
     </p>
 
     <p>
@@ -1425,12 +1357,12 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
     <button type="button" onClick={copyReferralLink}>
       {language === "fr" ? "Copier le lien" :
-       language === "ar" ? "نسخ الرابط" : "Kwafi Link"}
+       language === "ar" ? "نسخ الرابط" : "Copier le lien"}
     </button>
 
     <button type="button" onClick={shareReferral}>
       {language === "fr" ? "Partager le lien" :
-       language === "ar" ? "مشاركة الرابط" : "Raba Link"}
+       language === "ar" ? "مشاركة الرابط" : "Partager le lien"}
     </button>
   </div>
 
@@ -1558,7 +1490,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                         {t.eligibleDate}
                         {" "}
                         {new Date(withdrawalEligibility.eligibleDate).toLocaleString(
-                          language === "fr" ? "fr-FR" : language === "ar" ? "ar" : "ha"
+                          language === "fr" ? "fr-FR" : language === "ar" ? "ar" : "fr-FR"
                         )}
                       </p>
                       <p>
@@ -1600,7 +1532,40 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                     {loading ? "..." : t.requestWithdrawal}
                   </button>
                 </form>
-              </section>
+              
+                <div className="stat-card">
+                  <h3>Retirer mon capital + mes bénéfices</h3>
+                  <p>
+                    Cette demande concerne uniquement les investissements
+                    P1, P2 et P3 ayant atteint leur date de maturité.
+                  </p>
+                  <p>
+                    Le capital et les bénéfices disponibles non réclamés
+                    seront regroupés dans une seule demande.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={requestPrincipalWithdrawal}
+                  >
+                    {loading ? "..." : "Demander le retrait du capital"}
+                  </button>
+                  <small>
+                    Mode simulation — aucun paiement réel n'est effectué.
+                  </small>
+                </div>
+
+                <div className="stat-card">
+                  <h3>Bénéfices hebdomadaires disponibles</h3>
+                  <strong>{Number(availableProfit).toLocaleString("fr-FR")} FCFA</strong>
+                  <p>Calculés après chaque période complète de 7 jours.</p>
+                  <button type="button" disabled={loading || Number(availableProfit) <= 0}
+                    onClick={requestProfitWithdrawal}>
+                    {loading ? "..." : "Demander le retrait des bénéfices"}
+                  </button>
+                  <small>Mode simulation — aucun paiement réel n'est effectué.</small>
+                </div>
+</section>
             )}
 
             {activePage === "search" && (
@@ -1643,13 +1608,28 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                 <h3>{t.history}</h3>
                 {investments.length === 0 ? <p>{t.empty}</p> :
                   investments.map(item => (
-                    <div className="stat-card" key={item.id}>
-                      <strong>{Number(item.amount).toLocaleString("fr-FR")} FCFA</strong>
-                      <p>{item.created_at}</p>
-                    </div>
-                  ))
+                  <div className="stat-card" key={item.id}>
+                    <strong>{Number(item.amount).toLocaleString("fr-FR")} FCFA</strong>
+                    <p>Formule : {item.tier || "Ancien investissement"}</p>
+                    {item.duration_days ? <p>Durée : {item.duration_days} jours</p> : null}
+                    {item.weekly_profit_rate != null ? <p>Taux hebdomadaire : {item.weekly_profit_rate}%</p> : null}
+                    {item.maturity_date ? <p>Échéance : {new Date(item.maturity_date).toLocaleDateString("fr-FR")}</p> : null}
+                    <p>Date : {item.created_at}</p>
+                  </div>
+                ))
                 }
 
+                <h3>Historique des bénéfices hebdomadaires</h3>
+                {profitHistory.length === 0 ? (
+                  <p>Aucun bénéfice enregistré pour le moment.</p>
+                ) : profitHistory.map(item => (
+                  <div className="stat-card" key={item.id}>
+                    <strong>{Number(item.amount).toLocaleString("fr-FR")} FCFA</strong>
+                    <p>Semaine : {item.period_number}</p>
+                    <p>Statut : {item.status === "available" ? "Disponible" : item.status === "pending" ? "En attente" : item.status === "paid" ? "Payé (simulation)" : item.status}</p>
+                    <p>{item.created_at}</p>
+                  </div>
+                ))}
                 <h3>{t.withdrawalHistory}</h3>
                 {withdrawals.length === 0 ? <p>{t.noWithdrawals}</p> :
                   withdrawals.map(item => (
@@ -1715,7 +1695,6 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
                 >
-                  <option value="ha">Hausa</option>
                   <option value="fr">Français</option>
                   <option value="ar">العربية</option>
                 </select>
@@ -1773,7 +1752,46 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       })}
     />
 
-    <h4>{t.profitSettings}</h4>
+    <h4>Paramètres des profits hebdomadaires</h4>
+
+    <label>Profit hebdomadaire P1 (2 000 à 100 000 FCFA) - %</label>
+    <input
+      type="number"
+      min="0"
+      max="100"
+      step="0.01"
+      value={adminSettings.p1_profit_rate}
+      onChange={(e) => setAdminSettings({
+        ...adminSettings,
+        p1_profit_rate: e.target.value
+      })}
+    />
+
+    <label>Profit hebdomadaire P2 (100 001 à 500 000 FCFA) - %</label>
+    <input
+      type="number"
+      min="0"
+      max="100"
+      step="0.01"
+      value={adminSettings.p2_profit_rate}
+      onChange={(e) => setAdminSettings({
+        ...adminSettings,
+        p2_profit_rate: e.target.value
+      })}
+    />
+
+    <label>Profit hebdomadaire P3 (500 001 à 1 000 000 FCFA) - %</label>
+    <input
+      type="number"
+      min="0"
+      max="100"
+      step="0.01"
+      value={adminSettings.p3_profit_rate}
+      onChange={(e) => setAdminSettings({
+        ...adminSettings,
+        p3_profit_rate: e.target.value
+      })}
+    />
 
     <label>{t.profitRateLabel}</label>
     <input

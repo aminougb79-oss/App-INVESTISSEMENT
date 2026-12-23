@@ -44,7 +44,7 @@ const uploadReceipt = multer({
         ];
 
         if (!allowed.includes(file.mimetype)) {
-            return cb(new Error("Ana karɓar JPG, PNG ko PDF kawai."));
+            return cb(new Error("Seuls les fichiers JPG, PNG ou PDF sont acceptés."));
         }
 
         cb(null, true);
@@ -138,7 +138,7 @@ app.post("/admin/login", (req, res) => {
     adminTokens.add(token);
 
     res.json({
-        message: "An shiga Admin cikin nasara!",
+        message: "Connexion administrateur réussie !",
         token
     });
 });
@@ -197,6 +197,7 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
             "max_investment",
             "profit_rate",
             "profit_period",
+            "p1_profit_rate", "p2_profit_rate", "p3_profit_rate",
             "nita_name",
             "nita_account",
             "amana_name",
@@ -248,6 +249,14 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
                 }
 
                 updated[key] = String(rate);
+            } else if (["p1_profit_rate", "p2_profit_rate", "p3_profit_rate"].includes(key)) {
+                const rate = Number(value);
+                if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
+                    return res.status(400).json({
+                        message: "Le taux hebdomadaire doit être compris entre 0 et 100."
+                    });
+                }
+                updated[key] = String(rate);
             } else if (key === "profit_period") {
                 if (!["monthly", "quarterly", "annually"].includes(value)) {
                     return res.status(400).json({
@@ -280,7 +289,7 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
             Number(updated.max_investment)
         ) {
             return res.status(400).json({
-                message: "Mafi ƙarancin jari ba zai fi mafi girman jari ba"
+                message: "Le montant minimum ne peut pas dépasser le montant maximum."
             });
         }
 
@@ -432,7 +441,7 @@ app.post("/register", async (req, res) => {
 
             if (referrerId === null) {
                 return res.status(400).json({
-                    message: "Lambar gayyata ba daidai ba ce"
+                    message: "Le code de parrainage est invalide."
                 });
             }
         }
@@ -549,7 +558,7 @@ app.post("/login", async (req, res) => {
 
         res.json({
             token,
-            message: "An shiga asusu cikin nasara!",
+            message: "Connexion réussie !",
             user: {
                 id: userRecord.id,
                 fullname: userRecord.fullname,
@@ -569,95 +578,196 @@ app.post("/login", async (req, res) => {
 });
 
 // ADD INVESTMENT - DEMO ONLY
+
+function readInvestmentSetting(key, fallback) {
+    const st = db.prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = ?"
+    );
+    st.bind([key]);
+    let value = fallback;
+    if (st.step()) value = st.getAsObject().setting_value;
+    st.free();
+    return value;
+}
+
+// CREATE INVESTMENT
 app.post("/investments", (req, res) => {
     try {
-        const { userId, amount } = req.body;
+        const userId = Number(req.body.userId);
+        const amount = Number(req.body.amount);
 
-        const id = Number(userId);
-        const value = Number(amount);
-
-        if (!Number.isInteger(id) || id <= 0 ||
-            !Number.isInteger(value) || value <= 0) {
+        if (!Number.isInteger(userId) || userId <= 0 ||
+            !Number.isSafeInteger(amount) || amount <= 0) {
             return res.status(400).json({
-                message: "Adadin jari ko User ID bai dace ba"
-            });
-        }
-
-        if (!getUser(id)) {
-            return res.status(404).json({
-                message: "Ba a sami mai amfani ba"
-            });
-        }
-
-        db.run(
-            "INSERT INTO investments (user_id, amount) VALUES (?, ?)",
-            [id, value]
-        );
-
-        saveDatabase();
-
-        res.status(201).json({
-            message: "An adana jarin gwaji cikin nasara!",
-            amount: value
-        });
-
-    } catch (error) {
-        console.error("INVESTMENT ERROR:", error);
-
-        res.status(500).json({
-            message: "An samu kuskure wajen adana jari"
-        });
-    }
-});
-
-// USER INVESTMENT HISTORY
-app.get("/investments/:userId", (req, res) => {
-    try {
-        const userId = Number(req.params.userId);
-        if (!Number.isInteger(userId) || userId <= 0) {
-            return res.status(400).json({
-                message: "User ID bai dace ba"
+                message: "Montant ou utilisateur invalide."
             });
         }
 
         if (!getUser(userId)) {
-            return res.status(404).json({
-                message: "Ba a sami mai amfani ba"
+            return res.status(404).json({ message: "Utilisateur introuvable." });
+        }
+
+        const min = Number(readInvestmentSetting("min_investment", "2000"));
+        const max = Math.min(
+            1000000,
+            Number(readInvestmentSetting("max_investment", "1000000"))
+        );
+
+        if (amount < min || amount > max) {
+            return res.status(400).json({
+                message: `Le montant doit être compris entre ${min} et ${max} FCFA.`
             });
         }
 
-        const statement = db.prepare(`
-            SELECT id, amount, created_at
-            FROM investments
-            WHERE user_id = ?
-            ORDER BY id DESC
-        `);
+        let tier, durationDays, rateKey;
 
-        statement.bind([userId]);
-
-        const investments = [];
-        let total = 0;
-
-        while (statement.step()) {
-            const investment = statement.getAsObject();
-            investments.push(investment);
-            total += Number(investment.amount);
+        if (amount <= 100000) {
+            tier = "P1";
+            durationDays = 7;
+            rateKey = "p1_profit_rate";
+        } else if (amount <= 500000) {
+            tier = "P2";
+            durationDays = 14;
+            rateKey = "p2_profit_rate";
+        } else {
+            tier = "P3";
+            durationDays = 30;
+            rateKey = "p3_profit_rate";
         }
 
-        statement.free();
+        const weeklyRate = Number(readInvestmentSetting(rateKey, "0"));
 
-        res.json({ investments, total });
+        if (!Number.isFinite(weeklyRate) || weeklyRate < 0 || weeklyRate > 100) {
+            return res.status(500).json({
+                message: "Le taux de profit configuré est invalide."
+            });
+        }
 
+        const now = new Date();
+        const maturityDate = new Date(
+            now.getTime() + durationDays * 24 * 60 * 60 * 1000
+        ).toISOString();
+
+        db.run(`
+            INSERT INTO investments
+            (user_id, amount, tier, duration_days, weekly_profit_rate, maturity_date)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `, [userId, amount, tier, durationDays, weeklyRate, maturityDate]);
+
+        saveDatabase();
+
+        res.status(201).json({
+            message: "Investissement de démonstration enregistré.",
+            amount,
+            tier,
+            durationDays,
+            weeklyProfitRate: weeklyRate,
+            expectedWeeklyProfit: Math.round(amount * weeklyRate / 100),
+            maturityDate,
+            demoOnly: true
+        });
     } catch (error) {
-        console.error("HISTORY ERROR:", error);
-
+        console.error("CREATE INVESTMENT ERROR:", error);
         res.status(500).json({
-            message: "An samu kuskure wajen karanta tarihin jari"
+            message: "Erreur lors de la création de l'investissement."
         });
     }
 });
 
-// WITHDRAWAL ELIGIBILITY
+// INVESTMENT HISTORY + WEEKLY SIMULATED PROFIT ACCRUAL
+app.get("/investments/:userId", (req, res) => {
+    try {
+        const userId = Number(req.params.userId);
+
+        if (!Number.isInteger(userId) || userId <= 0 || !getUser(userId)) {
+            return res.status(404).json({ message: "Utilisateur introuvable." });
+        }
+
+        const st = db.prepare(`
+            SELECT id, amount, created_at, tier, duration_days,
+                   weekly_profit_rate, maturity_date, principal_withdrawn_at, principal_withdrawal_id
+            FROM investments
+            WHERE user_id = ?
+            ORDER BY id DESC
+        `);
+        st.bind([userId]);
+
+        const investments = [];
+        while (st.step()) investments.push(st.getAsObject());
+        st.free();
+
+        const weekMs = 7 * 24 * 60 * 60 * 1000;
+        const now = Date.now();
+
+        for (const inv of investments) {
+            // Old investments without tier data remain unchanged.
+            if (!inv.tier || inv.weekly_profit_rate === null ||
+                inv.weekly_profit_rate === undefined || inv.principal_withdrawn_at || inv.principal_withdrawal_id) {
+                continue;
+            }
+
+            const rawDate = String(inv.created_at || "");
+            const createdDate = new Date(
+                rawDate.includes("T") ? rawDate : rawDate.replace(" ", "T") + "Z"
+            );
+
+            if (Number.isNaN(createdDate.getTime())) continue;
+
+            const completedWeeks = Math.floor((now - createdDate.getTime()) / weekMs);
+            const weeklyAmount = Math.round(
+                Number(inv.amount) * Number(inv.weekly_profit_rate) / 100
+            );
+
+            for (let period = 1; period <= completedWeeks; period++) {
+                db.run(`
+                    INSERT OR IGNORE INTO investment_profit_periods
+                    (investment_id, user_id, period_number, amount, status)
+                    VALUES (?, ?, ?, ?, 'available')
+                `, [inv.id, userId, period, weeklyAmount]);
+            }
+        }
+
+        const profitStatement = db.prepare(`
+            SELECT id, investment_id, period_number, amount, status, created_at
+            FROM investment_profit_periods
+            WHERE user_id = ?
+            ORDER BY id DESC
+        `);
+        profitStatement.bind([userId]);
+
+        const profitHistory = [];
+        let availableProfit = 0;
+
+        while (profitStatement.step()) {
+            const item = profitStatement.getAsObject();
+            profitHistory.push(item);
+            if (item.status === "available") {
+                availableProfit += Number(item.amount);
+            }
+        }
+        profitStatement.free();
+
+        saveDatabase();
+
+        const total = investments.reduce(
+            (sum, item) => sum + Number(item.amount), 0
+        );
+
+        res.json({
+            investments,
+            total,
+            availableProfit,
+            profitHistory,
+            demoOnly: true
+        });
+    } catch (error) {
+        console.error("INVESTMENT HISTORY ERROR:", error);
+        res.status(500).json({
+            message: "Erreur lors du chargement de l'historique."
+        });
+    }
+});
+
 app.get("/withdrawal-eligibility/:userId", (req, res) => {
   const userId = Number(req.params.userId);
 
@@ -723,6 +833,229 @@ app.get("/withdrawal-eligibility/:userId", (req, res) => {
 console.log("WITHDRAWAL ROUTE LOADED");
 
 // CREATE WITHDRAWAL REQUEST
+
+// REQUEST WEEKLY PROFIT WITHDRAWAL (DEMO ONLY)
+app.post("/profit-withdrawals", (req, res) => {
+    try {
+        const userId = Number(req.body.userId);
+        const method = req.body.method;
+        const accountNumber = String(req.body.accountNumber || "").trim();
+
+        if (!Number.isInteger(userId) || userId <= 0 || !getUser(userId)) {
+            return res.status(404).json({ message: "Utilisateur introuvable." });
+        }
+
+        if (!["mobile_money", "bank"].includes(method) || accountNumber.length < 5) {
+            return res.status(400).json({ message: "Informations de retrait invalides." });
+        }
+
+        const profitRows = db.exec(`
+            SELECT COALESCE(SUM(amount), 0)
+            FROM investment_profit_periods
+            WHERE user_id = ${userId} AND status = 'available'
+        `);
+
+        const amount = Number(profitRows[0].values[0][0] || 0);
+
+        if (!Number.isSafeInteger(amount) || amount <= 0) {
+            return res.status(400).json({
+                message: "Aucun profit hebdomadaire disponible."
+            });
+        }
+
+        db.run("BEGIN TRANSACTION");
+
+        db.run(`
+            INSERT INTO withdrawals
+            (user_id, amount, method, account_number, status, withdrawal_type)
+            VALUES (?, ?, ?, ?, 'pending', 'profit')
+        `, [userId, amount, method, accountNumber]);
+
+        const withdrawalId = db.exec(
+            "SELECT last_insert_rowid()"
+        )[0].values[0][0];
+
+        db.run(`
+            UPDATE investment_profit_periods
+            SET status = 'pending', withdrawal_id = ?
+            WHERE user_id = ? AND status = 'available'
+        `, [withdrawalId, userId]);
+
+        db.run("COMMIT");
+        saveDatabase();
+
+        res.status(201).json({
+            message: "Demande de retrait du profit enregistrée.",
+            withdrawalId,
+            amount,
+            status: "pending",
+            demoOnly: true
+        });
+    } catch (error) {
+        try { db.run("ROLLBACK"); } catch (_) {}
+        console.error("PROFIT WITHDRAWAL ERROR:", error);
+        res.status(500).json({
+            message: "Erreur lors de la demande de retrait."
+        });
+    }
+});
+
+
+// REQUEST MATURED PRINCIPAL + UNCLAIMED PROFITS (DEMO ONLY)
+app.post("/principal-withdrawals", (req, res) => {
+    try {
+        const userId = Number(req.body.userId);
+        const method = req.body.method;
+        const accountNumber = String(req.body.accountNumber || "").trim();
+
+        if (!Number.isInteger(userId) || userId <= 0 || !getUser(userId)) {
+            return res.status(404).json({ message: "Utilisateur introuvable." });
+        }
+
+        if (!["mobile_money", "bank"].includes(method) || accountNumber.length < 5) {
+            return res.status(400).json({ message: "Informations de retrait invalides." });
+        }
+
+        const now = new Date();
+        const nowIso = now.toISOString();
+        const weekMs = 7 * 24 * 60 * 60 * 1000;
+
+        const query = db.prepare(`
+            SELECT id, amount, created_at, tier, weekly_profit_rate,
+                   maturity_date, principal_withdrawn_at, principal_withdrawal_id
+            FROM investments
+            WHERE user_id = ?
+              AND tier IS NOT NULL
+              AND maturity_date IS NOT NULL
+              AND principal_withdrawn_at IS NULL
+              AND principal_withdrawal_id IS NULL
+            ORDER BY id ASC
+        `);
+        query.bind([userId]);
+
+        const eligible = [];
+        while (query.step()) {
+            const inv = query.getAsObject();
+            const maturity = new Date(inv.maturity_date);
+            if (!Number.isNaN(maturity.getTime()) && maturity <= now) {
+                eligible.push(inv);
+            }
+        }
+        query.free();
+
+        if (eligible.length === 0) {
+            return res.status(400).json({
+                message: "Aucun investissement P1/P2/P3 n'a atteint sa date de maturité."
+            });
+        }
+
+        db.run("BEGIN TRANSACTION");
+
+        let totalAmount = 0;
+
+        for (const inv of eligible) {
+            const createdRaw = String(inv.created_at || "");
+            const created = new Date(
+                createdRaw.includes("T") ? createdRaw : createdRaw.replace(" ", "T") + "Z"
+            );
+
+            if (Number.isNaN(created.getTime())) {
+                throw new Error("Date d'investissement invalide.");
+            }
+
+            const completedWeeks = Math.floor((now.getTime() - created.getTime()) / weekMs);
+            const weeklyAmount = Math.round(
+                Number(inv.amount) * Number(inv.weekly_profit_rate || 0) / 100
+            );
+
+            for (let period = 1; period <= completedWeeks; period++) {
+                db.run(`
+                    INSERT OR IGNORE INTO investment_profit_periods
+                    (investment_id, user_id, period_number, amount, status)
+                    VALUES (?, ?, ?, ?, 'available')
+                `, [inv.id, userId, period, weeklyAmount]);
+            }
+
+            const pending = db.exec(`
+                SELECT COUNT(*) FROM investment_profit_periods
+                WHERE investment_id = ${Number(inv.id)}
+                  AND status = 'pending'
+            `)[0].values[0][0];
+
+            if (Number(pending) > 0) {
+                throw new Error("Akwai buƙatar cire riba da ke jiran amincewar admin. Jira a kammala ta kafin cire babban jari.");
+            }
+
+            const profits = db.exec(`
+                SELECT COALESCE(SUM(amount), 0)
+                FROM investment_profit_periods
+                WHERE investment_id = ${Number(inv.id)}
+                  AND status = 'available'
+            `)[0].values[0][0];
+
+            totalAmount += Number(inv.amount) + Number(profits);
+        }
+
+        if (!Number.isSafeInteger(totalAmount) || totalAmount <= 0) {
+            throw new Error("Montant de retrait invalide.");
+        }
+
+        db.run(`
+            INSERT INTO withdrawals
+            (user_id, amount, method, account_number, status, withdrawal_type)
+            VALUES (?, ?, ?, ?, 'pending', 'principal')
+        `, [userId, totalAmount, method, accountNumber]);
+
+        const withdrawalId = db.exec(
+            "SELECT last_insert_rowid()"
+        )[0].values[0][0];
+
+        for (const inv of eligible) {
+            db.run(`
+                INSERT INTO withdrawal_investments
+                (withdrawal_id, investment_id, user_id)
+                VALUES (?, ?, ?)
+            `, [withdrawalId, inv.id, userId]);
+
+            db.run(`
+                UPDATE investments
+                SET principal_withdrawal_id = ?
+                WHERE id = ? AND user_id = ?
+                  AND principal_withdrawn_at IS NULL
+                  AND principal_withdrawal_id IS NULL
+            `, [withdrawalId, inv.id, userId]);
+
+            if (db.getRowsModified() !== 1) {
+                throw new Error("An riga an kulle wannan jarin a wata bukata.");
+            }
+
+            db.run(`
+                UPDATE investment_profit_periods
+                SET status = 'pending', withdrawal_id = ?
+                WHERE investment_id = ? AND status = 'available'
+            `, [withdrawalId, inv.id]);
+        }
+
+        db.run("COMMIT");
+        saveDatabase();
+
+        return res.status(201).json({
+            message: "Demande de retrait du capital et des profits non réclamés enregistrée.",
+            withdrawalId,
+            amount: totalAmount,
+            investmentsCount: eligible.length,
+            status: "pending",
+            demoOnly: true
+        });
+    } catch (error) {
+        try { db.run("ROLLBACK"); } catch (_) {}
+        console.error("PRINCIPAL WITHDRAWAL ERROR:", error);
+        return res.status(400).json({
+            message: error.message || "Erreur lors de la demande de retrait du capital."
+        });
+    }
+});
+
 app.post("/withdrawals", (req, res) => {
     try {
         const { userId, amount, method, accountNumber } = req.body;
@@ -950,7 +1283,7 @@ app.patch("/admin/withdrawals/:id", requireAdmin, (req, res) => {
         }
 
         const statement = db.prepare(
-            "SELECT status FROM withdrawals WHERE id = ?"
+            "SELECT status, withdrawal_type FROM withdrawals WHERE id = ?"
         );
         statement.bind([withdrawalId]);
 
@@ -992,6 +1325,35 @@ app.patch("/admin/withdrawals/:id", requireAdmin, (req, res) => {
             return res.status(409).json({
                 message: "An riga an canza matsayin wannan bukata"
             });
+        }
+
+        if (withdrawal.withdrawal_type === "principal") {
+            if (status === "rejected") {
+                db.run(`
+                    UPDATE investments
+                    SET principal_withdrawal_id = NULL
+                    WHERE principal_withdrawal_id = ?
+                `, [withdrawalId]);
+
+                db.run(`
+                    UPDATE investment_profit_periods
+                    SET status = 'available', withdrawal_id = NULL
+                    WHERE withdrawal_id = ? AND status = 'pending'
+                `, [withdrawalId]);
+            } else if (status === "paid") {
+                db.run(`
+                    UPDATE investments
+                    SET principal_withdrawn_at = CURRENT_TIMESTAMP,
+                        principal_withdrawal_id = NULL
+                    WHERE principal_withdrawal_id = ?
+                `, [withdrawalId]);
+
+                db.run(`
+                    UPDATE investment_profit_periods
+                    SET status = 'paid', claimed_at = CURRENT_TIMESTAMP
+                    WHERE withdrawal_id = ? AND status = 'pending'
+                `, [withdrawalId]);
+            }
         }
 
         db.run(`
@@ -1184,7 +1546,7 @@ app.get("/admin/deposits/:id/receipt", requireAdmin, (req, res) => {
 
         if (!fs.existsSync(filePath)) {
             return res.status(404).json({
-                message: "Fayil ɗin rasit bai wanzu ba"
+                message: "Le fichier du reçu n’existe pas."
             });
         }
 
@@ -1193,7 +1555,7 @@ app.get("/admin/deposits/:id/receipt", requireAdmin, (req, res) => {
     } catch (error) {
         console.error("ADMIN RECEIPT VIEW ERROR:", error);
         res.status(500).json({
-            message: "An samu kuskure wajen buɗe rasit"
+            message: "Une erreur est survenue lors de l’ouverture du reçu."
         });
     }
 });
@@ -1286,7 +1648,7 @@ app.post("/deposits/:depositId/receipt", (req, res) => {
 
             if (!req.file) {
                 return res.status(400).json({
-                    message: "Da fatan zaɓi hoton reçu ko PDF."
+                    message: "Veuillez sélectionner une image de reçu ou un fichier PDF."
                 });
             }
 
@@ -1301,7 +1663,7 @@ app.post("/deposits/:depositId/receipt", (req, res) => {
             if (!exists) {
                 fs.unlinkSync(req.file.path);
                 return res.status(404).json({
-                    message: "Ba a sami buƙatar dépôt mai jiran dubawa ba."
+                    message: "Aucune demande de dépôt en attente de vérification n’a été trouvée."
                 });
             }
 
@@ -1380,7 +1742,7 @@ app.get("/wallet", requireUser, (req, res) => {
 
         if (!wallet) {
             return res.status(404).json({
-                message: "Ba a samu Wallet na wannan asusu ba."
+                message: "Aucun portefeuille n’a été trouvé pour ce compte."
             });
         }
 

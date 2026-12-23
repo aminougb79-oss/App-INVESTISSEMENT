@@ -118,6 +118,77 @@ async function startDatabase() {
             console.log(`${column} column added successfully!`);
         }
     }
+
+    // SAFE INVESTMENT MIGRATIONS
+    const investmentColumns = db.exec(
+        "PRAGMA table_info(investments)"
+    )[0].values.map(row => row[1]);
+
+    const investmentMigrations = [
+        ["tier", "TEXT"],
+        ["duration_days", "INTEGER"],
+        ["weekly_profit_rate", "REAL"],
+        ["maturity_date", "TEXT"],
+        ["principal_withdrawn_at", "TEXT"],
+        ["principal_withdrawal_id", "INTEGER"]
+    ];
+
+    for (const [column, type] of investmentMigrations) {
+        if (!investmentColumns.includes(column)) {
+            db.run(`ALTER TABLE investments ADD COLUMN ${column} ${type}`);
+        }
+    }
+
+    const extraWithdrawalColumns = [
+        ["withdrawal_type", "TEXT DEFAULT 'general'"],
+        ["investment_id", "INTEGER"]
+    ];
+
+    const existingWithdrawalColumns = db.exec(
+        "PRAGMA table_info(withdrawals)"
+    )[0].values.map(row => row[1]);
+
+    for (const [column, type] of extraWithdrawalColumns) {
+        if (!existingWithdrawalColumns.includes(column)) {
+            db.run(`ALTER TABLE withdrawals ADD COLUMN ${column} ${type}`);
+        }
+    }
+
+    // Each investment can earn each weekly period only once.
+    db.run(`
+        CREATE TABLE IF NOT EXISTS investment_profit_periods (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            investment_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            period_number INTEGER NOT NULL,
+            amount INTEGER NOT NULL CHECK(amount >= 0),
+            status TEXT NOT NULL DEFAULT 'available',
+            withdrawal_id INTEGER,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            claimed_at TEXT,
+            UNIQUE(investment_id, period_number),
+            FOREIGN KEY (investment_id) REFERENCES investments(id),
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        )
+    `);
+
+    db.run(`
+        CREATE TABLE IF NOT EXISTS withdrawal_investments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            withdrawal_id INTEGER NOT NULL,
+            investment_id INTEGER NOT NULL UNIQUE,
+            user_id INTEGER NOT NULL,
+            FOREIGN KEY (withdrawal_id) REFERENCES withdrawals(id),
+            FOREIGN KEY (investment_id) REFERENCES investments(id),
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        )
+    `);
+
+    db.run(`
+        CREATE INDEX IF NOT EXISTS idx_profit_periods_user_status
+        ON investment_profit_periods(user_id, status)
+    `);
+
     db.run(`
         CREATE TABLE IF NOT EXISTS wallets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -176,6 +247,9 @@ async function startDatabase() {
         ["max_investment", "1000000"],
         ["profit_rate", "0"],
         ["profit_period", "monthly"],
+        ["p1_profit_rate", "0"],
+        ["p2_profit_rate", "0"],
+        ["p3_profit_rate", "0"],
         ["nita_name", ""],
         ["nita_account", ""],
         ["amana_name", ""],
