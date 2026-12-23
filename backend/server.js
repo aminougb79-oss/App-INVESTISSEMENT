@@ -518,7 +518,7 @@ app.post("/login", async (req, res) => {
 
         if (!userRecord) {
             return res.status(401).json({
-                message: "Lambar waya ko password ba daidai ba"
+                message: "Numéro de téléphone ou mot de passe incorrect."
             });
         }
 
@@ -529,7 +529,7 @@ app.post("/login", async (req, res) => {
 
         if (!passwordMatch) {
             return res.status(401).json({
-                message: "Lambar waya ko password ba daidai ba"
+                message: "Numéro de téléphone ou mot de passe incorrect."
             });
         }
 
