@@ -34,6 +34,7 @@ function App() {
   function setActivePage(page) {
     if (page === activePage) return;
 
+    setMessage("");
     setPageHistory((previous) => [...previous, activePage]);
     setActivePageState(page);
     window.history.pushState({ appPage: page }, "", `#${page}`);
@@ -631,7 +632,13 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       localStorage.setItem("invest_user", JSON.stringify(result.user));
       localStorage.setItem("invest_token", result.token);
       setPassword("");
-      setMessage("An shiga cikin nasara!");
+      setMessage(
+        language === "fr"
+          ? "Connexion réussie !"
+          : language === "ar"
+            ? "تم تسجيل الدخول بنجاح!"
+            : "An shiga cikin nasara!"
+      );
     } catch (error) {
       setMessage(error.message || "Matsalar haɗin server");
     } finally {
@@ -821,7 +828,11 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       }
 
       setMessage(
-        `An aika buƙatar dépôt da reçu. Lambar buƙata: ${result.depositId}. Ana jiran Admin ya duba.`
+        language === "fr"
+          ? `Votre demande de dépôt avec le reçu a été envoyée. Numéro de demande : ${result.depositId}. En attente de vérification par l’administrateur.`
+          : language === "ar"
+            ? `تم إرسال طلب الإيداع مع الإيصال. رقم الطلب: ${result.depositId}. في انتظار مراجعة المسؤول.`
+            : `An aika buƙatar dépôt da reçu. Lambar buƙata: ${result.depositId}. Ana jiran Admin ya duba.`
       );
 
       setDepositReceipt(null);
@@ -862,7 +873,13 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       }
 
       setAmount("");
-      setMessage("An adana jarin gwaji cikin nasara!");
+      setMessage(
+        language === "fr"
+          ? "Votre investissement de démonstration a été enregistré avec succès."
+          : language === "ar"
+            ? "تم تسجيل استثمارك التجريبي بنجاح."
+            : "An adana jarin gwaji cikin nasara!"
+      );
       await loadInvestments(user.id);
       await loadWithdrawalEligibility(user.id);
     } catch (error) {
@@ -1457,7 +1474,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
   {loading ? "..." : t.continue}
 </button>
 
-{message && <p>{message}</p>}</div>
+</div>
 
 
         </section>
