@@ -910,7 +910,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     }
 
     if (accountNumber.trim().length < 5) {
-      setMessage("Shigar da lambar waya ko asusu da ta dace.");
+      setMessage("Veuillez saisir un numéro de téléphone ou de compte valide.");
       return;
     }
 
@@ -937,10 +937,10 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
       setWithdrawAmount("");
       setAccountNumber("");
-      setMessage(result.message || "An aika buƙatar cire kuɗi.");
+      setMessage(result.message || "Votre demande de retrait a été envoyée.");
       await loadWithdrawals(user.id);
     } catch (error) {
-      setMessage(error.message || "Matsalar haɗin server");
+      setMessage(error.message || "Erreur de connexion au serveur.");
     } finally {
       setLoading(false);
     }

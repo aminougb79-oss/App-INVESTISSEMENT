@@ -722,28 +722,92 @@ app.get("/withdrawal-eligibility/:userId", (req, res) => {
 
 console.log("WITHDRAWAL ROUTE LOADED");
 
-// CREATE WITHDRAWAL REQUEST - DEMO ONLY
+// CREATE WITHDRAWAL REQUEST
 app.post("/withdrawals", (req, res) => {
     try {
         const { userId, amount, method, accountNumber } = req.body;
-
         const id = Number(userId);
         const value = Number(amount);
-        const allowedMethods = ["mobile_money", "bank"];
 
         if (!Number.isInteger(id) || id <= 0 ||
-            !Number.isInteger(value) || value <= 0 ||
-            !allowedMethods.includes(method) ||
+            !Number.isSafeInteger(value) || value < 1000 ||
+            !["mobile_money", "bank"].includes(method) ||
             typeof accountNumber !== "string" ||
             accountNumber.trim().length < 5) {
             return res.status(400).json({
-                message: "Bayanan cire kudi ba su cika ko ba su dace ba"
+                message: "Les informations de retrait sont invalides."
             });
         }
 
         if (!getUser(id)) {
             return res.status(404).json({
-                message: "Ba a sami mai amfani ba"
+                message: "Utilisateur introuvable."
+            });
+        }
+
+        const investmentQuery = db.prepare(
+            "SELECT amount, created_at FROM investments WHERE user_id = ? ORDER BY created_at ASC"
+        );
+        investmentQuery.bind([id]);
+
+        const investments = [];
+        while (investmentQuery.step()) {
+            investments.push(investmentQuery.getAsObject());
+        }
+        investmentQuery.free();
+
+        if (investments.length === 0) {
+            return res.status(403).json({
+                message: "Aucun investissement enregistré. Retrait impossible."
+            });
+        }
+
+        const totalInvested = investments.reduce(
+            (sum, item) => sum + Number(item.amount), 0
+        );
+
+        let waitingDays = 3;
+        if (totalInvested >= 100000) waitingDays = 30;
+        else if (totalInvested >= 20000) waitingDays = 7;
+
+        const firstDate = new Date(
+            String(investments[0].created_at).replace(" ", "T") + "Z"
+        );
+
+        const eligibleDate = new Date(
+            firstDate.getTime() + waitingDays * 24 * 60 * 60 * 1000
+        );
+
+        if (Number.isNaN(eligibleDate.getTime()) || new Date() < eligibleDate) {
+            return res.status(403).json({
+                message: "La période d'attente n'est pas encore terminée."
+            });
+        }
+
+        const walletQuery = db.prepare(
+            "SELECT balance FROM wallets WHERE user_id = ?"
+        );
+        walletQuery.bind([id]);
+
+        let balance = 0;
+        if (walletQuery.step()) {
+            balance = Number(walletQuery.getAsObject().balance) || 0;
+        }
+        walletQuery.free();
+
+        const pendingQuery = db.prepare(
+            "SELECT COALESCE(SUM(amount), 0) AS total FROM withdrawals WHERE user_id = ? AND status IN ('pending', 'approved')"
+        );
+        pendingQuery.bind([id]);
+        pendingQuery.step();
+        const pendingAmount = Number(pendingQuery.getAsObject().total) || 0;
+        pendingQuery.free();
+
+        const availableBalance = balance - pendingAmount;
+
+        if (availableBalance < value) {
+            return res.status(403).json({
+                message: "Solde insuffisant. Votre portefeuille ne contient pas assez de fonds disponibles."
             });
         }
 
@@ -753,14 +817,11 @@ app.post("/withdrawals", (req, res) => {
             VALUES (?, ?, ?, ?)
         `, [id, value, method, accountNumber.trim()]);
 
-        const result = db.exec(
-            "SELECT last_insert_rowid() AS id"
-        );
-
+        const result = db.exec("SELECT last_insert_rowid() AS id");
         saveDatabase();
 
-        res.status(201).json({
-            message: "An karbi bukatar cire kudi ta gwaji",
+        return res.status(201).json({
+            message: "Votre demande de retrait a été enregistrée et attend une vérification.",
             withdrawalId: result[0].values[0][0],
             status: "pending",
             demoOnly: true
@@ -768,9 +829,8 @@ app.post("/withdrawals", (req, res) => {
 
     } catch (error) {
         console.error("WITHDRAWAL ERROR:", error);
-
-        res.status(500).json({
-            message: "An samu kuskure wajen aika bukatar cire kudi"
+        return res.status(500).json({
+            message: "Une erreur est survenue lors de la demande de retrait."
         });
     }
 });
