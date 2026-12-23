@@ -41,6 +41,7 @@ function App() {
   }
 
   function goBack() {
+    setMessage("");
     if (pageHistory.length > 0) {
       window.history.back();
     } else if (activePage !== "home") {
@@ -50,6 +51,7 @@ function App() {
 
   useEffect(() => {
     function handleBrowserBack() {
+      setMessage("");
       setPageHistory((previous) => {
         if (previous.length === 0) {
           setActivePageState("home");
@@ -785,7 +787,13 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     }
 
     if (!depositReceipt) {
-      setMessage("Da fatan zaɓi reçu kafin aika buƙatar dépôt.");
+      setMessage(
+        language === "fr"
+          ? "Veuillez sélectionner un reçu avant d'envoyer la demande de dépôt."
+          : language === "ar"
+            ? "يرجى اختيار إيصال قبل إرسال طلب الإيداع."
+            : "Da fatan zaɓi reçu kafin aika buƙatar dépôt."
+      );
       return;
     }
 
@@ -1460,7 +1468,10 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 <input
   type="file"
   accept="image/jpeg,image/png,application/pdf"
-  onChange={(e) => setDepositReceipt(e.target.files?.[0] || null)}
+  onChange={(e) => {
+    setDepositReceipt(e.target.files?.[0] || null);
+    setMessage("");
+  }}
 />
 
 {depositReceipt && (
@@ -1534,7 +1545,10 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                   <p>
                     {t.withdrawMinimum}
                   </p>
-                  {withdrawalEligibility ? (
+                  {withdrawalEligibility &&
+                  Number.isFinite(Number(withdrawalEligibility.waitingDays)) &&
+                  withdrawalEligibility.eligibleDate &&
+                  !Number.isNaN(new Date(withdrawalEligibility.eligibleDate).getTime()) ? (
                     <>
                       <p>
                         {t.waitingTime}
@@ -1543,7 +1557,9 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                       <p>
                         {t.eligibleDate}
                         {" "}
-                        {new Date(withdrawalEligibility.eligibleDate).toLocaleString()}
+                        {new Date(withdrawalEligibility.eligibleDate).toLocaleString(
+                          language === "fr" ? "fr-FR" : language === "ar" ? "ar" : "ha"
+                        )}
                       </p>
                       <p>
                         {withdrawalEligibility.eligible
