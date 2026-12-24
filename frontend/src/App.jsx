@@ -24,6 +24,7 @@ function App() {
   const [amount, setAmount] = useState("");
   const [selectedTier, setSelectedTier] = useState("P1");
   const [investments, setInvestments] = useState([]);
+  const [referralCount, setReferralCount] = useState(0);
   const [availableProfit, setAvailableProfit] = useState(0);
   const [profitHistory, setProfitHistory] = useState([]);
   const [wallet, setWallet] = useState(null);
@@ -84,7 +85,9 @@ const [depositReceipt, setDepositReceipt] = useState(null);
   const [withdrawals, setWithdrawals] = useState([]);
   const [withdrawalEligibility, setWithdrawalEligibility] = useState(null);
 
-  const [loginMode, setLoginMode] = useState("user");
+  const [loginMode, setLoginMode] = useState(() =>
+    window.location.pathname === "/admin" ? "admin" : "user"
+  );
   const [adminPassword, setAdminPassword] = useState("");
   const [adminPage, setAdminPage] = useState("home");
   const [adminToken, setAdminToken] = useState("");
@@ -808,6 +811,29 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     }
   }
 
+  async function loadReferralCount() {
+    const token = localStorage.getItem("invest_token");
+    if (!token) {
+      setReferralCount(0);
+      return;
+    }
+
+    try {
+      const response = await fetch(`${API}/referrals`, {
+        headers: { Authorization: token }
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.message || "Impossible de charger les invitations.");
+      }
+
+      setReferralCount(Number(result.total || 0));
+    } catch (error) {
+      console.error("REFERRAL COUNT:", error);
+    }
+  }
+
   async function loadInvestments(userId) {
     try {
       const response = await fetch(`${API}/investments/${userId}`);
@@ -890,9 +916,11 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       loadWithdrawals(user.id);
       loadWithdrawalEligibility(user.id);
       loadWallet();
+      loadReferralCount();
     } else {
       setWithdrawalEligibility(null);
       setWallet(null);
+      setReferralCount(0);
     }
   }, [user]);
 
@@ -1429,12 +1457,16 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     setAdminPassword("");
     setLoginMode("user");
     setMessage("");
+    window.history.replaceState({}, "", "/");
   }
 
   return (
     <div className="app">
       <header>
-        <h1>APP INVESTISSEMENT</h1>
+        <div className="brand-header">
+          <img src="/logo.svg" alt="APP INVESTISSEMENT Logo" />
+          
+        </div>
 
       </header>
 
@@ -1519,7 +1551,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                       </button>
                     </form>
 
-                    <button type="button" onClick={() => {
+                    <button className="create-account-small" type="button" onClick={() => {
                       setShowRegister(true);
                       setMessage("");
                     }}>
@@ -1621,6 +1653,15 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     <p>
       {t.yourReferralCode}: <strong>{user?.referralCode || "—"}</strong>
     </p>
+
+    <div className="stat-card">
+      <h3>
+        {language === "fr" ? "Personnes invitées" :
+         language === "ar" ? "الأشخاص المدعوون" :
+         "Mutanen da ka gayyata"}
+      </h3>
+      <strong>{referralCount}</strong>
+    </div>
 
     <button type="button" onClick={copyReferralLink}>
       {language === "fr" ? "Copier le lien" :

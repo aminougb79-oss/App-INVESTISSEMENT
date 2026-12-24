@@ -1884,6 +1884,30 @@ app.get("/wallet", requireUser, (req, res) => {
     }
 });
 
+
+// REFERRAL COUNT - AUTHENTICATED USER ONLY
+app.get("/referrals", requireUser, (req, res) => {
+    try {
+        const st = db.prepare(
+            "SELECT COUNT(*) AS total FROM users WHERE referred_by = ?"
+        );
+        st.bind([Number(req.userId)]);
+
+        let total = 0;
+        if (st.step()) {
+            total = Number(st.getAsObject().total || 0);
+        }
+        st.free();
+
+        res.json({ total });
+    } catch (error) {
+        console.error("REFERRAL COUNT ERROR:", error);
+        res.status(500).json({
+            message: "Impossible de charger les invitations."
+        });
+    }
+});
+
 // JSON ERROR HANDLER
 app.use((error, req, res, next) => {
     console.error("SERVER ERROR:", error);

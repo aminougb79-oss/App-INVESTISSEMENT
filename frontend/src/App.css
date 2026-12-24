@@ -827,3 +827,83 @@ nav.user-nav.bottom-nav button.nav-active {
 .admin-menu button:active {
   transform: scale(0.97);
 }
+
+.brand-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 18px 10px;
+  text-align: center;
+}
+
+.brand-header img {
+  width: 105px;
+  height: 105px;
+  object-fit: contain;
+}
+
+.brand-header h1 {
+  margin: 0;
+  color: #075b37;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+
+/* Sabon girman logo da maɓallin rajista */
+.brand-header img {
+  width: min(220px, 65vw);
+  height: min(220px, 65vw);
+  object-fit: contain;
+}
+
+.create-account-small {
+  display: block;
+  width: fit-content !important;
+  min-width: 0 !important;
+  margin: 14px auto !important;
+  padding: 9px 18px !important;
+  font-size: 13px !important;
+  border-radius: 8px !important;
+}
+
+/* Babban logo a shafin shiga */
+.brand-header img {
+  width: min(300px, 80vw);
+  height: min(300px, 80vw);
+  object-fit: contain;
+}
+
+.brand-header {
+  padding: 10px 5px;
+  gap: 5px;
+}
+
+/* Logo mai girman gaske */
+.brand-header img {
+  width: min(360px, 95vw) !important;
+  height: min(360px, 95vw) !important;
+  object-fit: contain;
+}
+
+.brand-header {
+  padding: 5px 0 !important;
+  gap: 3px !important;
+}
+
+/* Logo mafi girma */
+.brand-header img {
+  width: 98vw !important;
+  max-width: 500px !important;
+  height: 400px !important;
+  object-fit: contain !important;
+}
+
+.brand-header {
+  width: 100%;
+  padding: 0 !important;
+  margin: 0 auto !important;
+}
