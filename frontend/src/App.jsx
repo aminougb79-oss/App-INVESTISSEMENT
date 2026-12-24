@@ -1,4 +1,5 @@
 
+
 import { useEffect, useState } from "react";
 import "./App.css";
 
@@ -28,7 +29,7 @@ function App() {
   const [wallet, setWallet] = useState(null);
   const [language, setLanguage] = useState(() => {
     const savedLanguage = localStorage.getItem("invest_language");
-    return savedLanguage === "ar" ? "ar" : "fr";
+    return ["ha", "fr", "ar"].includes(savedLanguage) ? savedLanguage : "fr";
   });
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
@@ -159,6 +160,12 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       noRequests: "Aucune demande",
       deposit: "Dépôt",
       investTitle: "Investissement",
+      oldInvestment: "Ancien investissement",
+      historyFormula: "Formule",
+      historyDuration: "Durée",
+      historyRate: "Taux hebdomadaire",
+      historyMaturity: "Échéance",
+      historyDate: "Date",
       withdrawTitle: "Retrait",
       searchTitle: "Recherche",
       communityTitle: "Communauté",
@@ -254,6 +261,218 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       referralCode: "Code de parrainage (facultatif)",
       backToLogin: "Retour à la connexion",
       yourReferralCode: "Votre code de parrainage",
+      fileChosen: 'Fichier sélectionné',
+      choosePlan: 'Choisissez votre formule d’investissement :',
+      planP1: 'P1 — 7 jours',
+      planP2: 'P2 — 14 jours',
+      planP3: 'P3 — 30 jours',
+      chooseAmount: 'Choisissez le montant de votre investissement',
+      selectedAmount: 'Montant sélectionné',
+      addInvestment: 'Investir maintenant',
+      tierDetails: 'Détails de la formule',
+      duration7: 'Durée : 7 jours',
+      duration14: 'Durée : 14 jours',
+      duration30: 'Durée : 30 jours',
+      simulationNotice: "Simulation uniquement ; aucun paiement réel n'est effectué et aucun bénéfice n'est garanti.",
+      principalTitle: 'Retirer mon capital et mes bénéfices',
+      principalInfo: 'Cette demande concerne uniquement les investissements P1, P2 et P3 arrivés à maturité.',
+      unclaimedInfo: 'Le capital et les bénéfices disponibles non réclamés seront regroupés dans une seule demande.',
+      requestPrincipal: 'Demander le retrait du capital',
+      weeklyAvailable: 'Bénéfices hebdomadaires disponibles',
+      weeklyCalculated: 'Calculés après chaque période complète de 7 jours.',
+      requestProfit: 'Demander le retrait des bénéfices',
+      profitHistory: 'Historique des bénéfices hebdomadaires',
+      noProfitHistory: 'Aucun bénéfice enregistré pour le moment.',
+      week: 'Semaine',
+      status: 'Statut',
+      availableStatus: 'Disponible',
+      waitingStatus: 'En attente',
+      paidSimulation: 'Payé (simulation)',
+      weeklyProfitSettings: 'Paramètres des profits hebdomadaires',
+      profitP1: 'Profit hebdomadaire P1 (2 000 à 100 000 FCFA) - %',
+      profitP2: 'Profit hebdomadaire P2 (100 001 à 500 000 FCFA) - %',
+      profitP3: 'Profit hebdomadaire P3 (500 001 à 1 000 000 FCFA) - %',
+    },
+    ha: {
+      dashboard: 'Babban shafi',
+      welcome: 'Barka da zuwa',
+      phone: 'Lambar waya',
+      password: 'Kalmar sirri',
+      login: 'Shiga',
+      capital: 'Jimillar jari',
+      invested: 'Adadin jarin da aka saka',
+      profit: 'Ribar kwaikwayo',
+      add: 'Saka jari',
+      amount: 'Shigar da adadi',
+      minimum: 'Mafi ƙaranci: 2 000 FCFA',
+      submit: 'Ajiye',
+      history: 'Tarihin jarin da aka saka',
+      empty: 'Ba a saka jari ba tukuna',
+      logout: 'Fita',
+      notice: 'Bayanan gwaji kawai',
+      admin: 'Shafin mai gudanarwa',
+      adminLogin: 'Shigar mai gudanarwa',
+      adminPassword: 'Kalmar sirrin mai gudanarwa',
+      users: 'Masu amfani',
+      totalInvestments: 'Yawan jarin da aka saka',
+      totalCapital: 'Jimillar jarin gwaji',
+      userList: 'Jerin masu amfani',
+      viewHistory: 'Duba tarihi',
+      back: 'Komawa',
+      adminLogout: 'Fita daga shafin gudanarwa',
+      noUsers: 'Babu masu amfani',
+      searchUsers: 'Nema da suna ko lambar waya',
+      noResults: 'Ba a sami mai amfani ba',
+      count: 'Yawan jarin da aka saka',
+      withdrawal: 'Buƙatar cire kuɗi',
+      withdrawAmount: 'Adadin kuɗin da ake buƙata',
+      method: 'Hanyar karɓar kuɗi',
+      nita: 'NITA',
+      amana: 'AMANA',
+      accountNumber: 'Lambar asusu ko waya',
+      requestWithdrawal: 'Aika buƙata',
+      withdrawalHistory: 'Tarihin cire kuɗi',
+      pending: 'Ana jira',
+      approved: 'An amince',
+      rejected: 'An ƙi',
+      noWithdrawals: 'Babu buƙatar cire kuɗi',
+      adminWithdrawals: 'Buƙatun cire kuɗi',
+      approve: 'Amince',
+      reject: 'Ƙi',
+      noRequests: 'Babu buƙatu',
+      deposit: 'Saka kuɗi',
+      investTitle: 'Zuba jari',
+      oldInvestment: "Tsohon jari",
+      historyFormula: "Tsarin jari",
+      historyDuration: "Tsawon lokaci",
+      historyRate: "Adadin ribar mako-mako",
+      historyMaturity: "Ranar cika wa",
+      historyDate: "Ranar saka jari",
+      withdrawTitle: 'Cire kuɗi',
+      searchTitle: 'Nema',
+      communityTitle: "Al'umma",
+      profileTitle: 'Bayanan asusu',
+      settingsTitle: 'Saituna',
+      language: 'Harshe',
+      home: 'Gida',
+      historyNav: 'Tarihi',
+      profileNav: 'Asusu',
+      settingsNav: 'Saituna',
+      depositIntro: 'Ƙara kuɗi a asusunka.',
+      depositAmount: 'Adadin kuɗin da za a saka',
+      choosePayment: 'Zaɓi hanyar biyan kuɗi',
+      chooseReceipt: 'Zaɓi shaidar biyan kuɗi',
+      continue: 'Ci gaba',
+      searchPlaceholder: 'Nemi adadi ko lambar asusu...',
+      investmentExample: 'Misalin lissafin zuba jari',
+      demoWarning: 'Gwaji ne kawai. Ba a yin biyan kuɗi na gaske.',
+      totalBalance: 'Jimillar kuɗin asusunka',
+      dashboardSubtitle: 'Babban shafin asusunka',
+      accountActions: 'Ayyukan asusunka',
+      paymentChosen: 'Hanyar biyan kuɗin da aka zaɓa',
+      amountEntered: 'Adadin da aka shigar',
+      example: 'Misali',
+      principal: 'Asalin jarin da aka saka',
+      example20: 'Misalin kashi 20%',
+      exampleTotal: 'Jimillar kwaikwayo',
+      testCalculation: 'Wannan lissafi na gwaji ne kawai. Ba a tabbatar da samun riba ba.',
+      withdrawEligibility: 'Cancantar cire kuɗi',
+      withdrawMinimum: 'Mafi ƙarancin cire kuɗi: 1 000 FCFA',
+      waitingTime: 'Lokacin jira:',
+      days: 'kwanaki',
+      eligibleDate: 'Ranar da za a cancanci cire kuɗi:',
+      waitingComplete: 'Lokacin jira ya cika.',
+      waitingIncomplete: 'Lokacin jira bai cika ba tukuna.',
+      noInvestmentData: 'Babu bayanan zuba jari.',
+      foundInvestments: 'An gano jarin da aka saka',
+      withdrawalRequests: 'Buƙatun cire kuɗi',
+      receiverNumber: 'Lambar karɓar kuɗi:',
+      paymentMethodLabel: 'Hanyar karɓar kuɗi:',
+      statusLabelText: 'Matsayi:',
+      waitingAdmin: 'Buƙatarka tana jiran tantancewar mai gudanarwa.',
+      withdrawApproved: 'An amince da buƙatarka. Ana jiran aika kuɗi.',
+      withdrawPaid: 'An aika kuɗin. Duba asusunka.',
+      withdrawRejected: 'An ƙi buƙatarka. Tuntuɓi mai gudanarwa.',
+      unknownStatus: 'Matsayin buƙatar bai bayyana ba.',
+      communityIntro: "Kasance cikin al'ummar APP INVESTISSEMENT.",
+      whatsappInfo: 'Za a saka hanyar shiga ƙungiyar WhatsApp bayan kammala manhajar.',
+      telegramInfo: 'Za a saka hanyar shiga ƙungiyar Telegram bayan kammala manhajar.',
+      comingSoon: 'Za a samu nan ba da jimawa ba',
+      adminSettingsTitle: 'Saitunan APP INVESTISSEMENT',
+      investmentLimits: 'Iyakar adadin zuba jari',
+      minInvestmentLabel: 'Mafi ƙarancin jari (FCFA)',
+      maxInvestmentLabel: 'Mafi yawan jari (FCFA)',
+      profitSettings: 'Saitunan ribar jari',
+      profitRateLabel: 'Adadin riba (%)',
+      profitPeriodLabel: 'Lokacin lissafin riba',
+      monthly: 'Kowane wata',
+      quarterly: 'Kowane watanni uku',
+      annually: 'Kowace shekara',
+      enableNita: 'Kunna biyan kuɗi ta NITA',
+      nitaDetails: 'Bayanan NITA',
+      nitaAccountName: 'Sunan mai asusun NITA',
+      nitaAccountNumber: 'Lambar asusun NITA',
+      enableAmana: 'Kunna biyan kuɗi ta AMANA',
+      amanaDetails: 'Bayanan AMANA',
+      amanaAccountName: 'Sunan mai asusun AMANA',
+      amanaAccountNumber: 'Lambar asusun AMANA',
+      saveSettings: 'Ajiye saituna',
+      adminHome: 'Gida',
+      adminUsers: 'Masu amfani',
+      adminDeposits: 'Buƙatun saka kuɗi',
+      adminInvestments: 'Zuba jari',
+      adminReports: 'Rahotanni',
+      depositRequests: 'Buƙatun saka kuɗi',
+      noDepositRequests: 'Babu buƙatar saka kuɗi a yanzu.',
+      phoneLabel: 'Lambar waya',
+      amountLabel: 'Adadi',
+      paymentMethod: 'Hanyar biyan kuɗi',
+      requestDate: 'Ranar buƙata',
+      receiptLabel: 'Shaidar biyan kuɗi',
+      receiptUploaded: 'An loda shaidar biyan kuɗi',
+      noReceipt: 'Babu shaida',
+      viewReceipt: 'Duba shaida',
+      approveAction: 'Amince',
+      rejectAction: 'Ƙi',
+      markPaid: 'An biya kuɗin',
+      adminSettings: 'Saituna',
+      register: 'Rajista',
+      createAccount: 'Ƙirƙiri sabon asusu',
+      fullName: 'Cikakken suna',
+      referralCode: 'Lambar gayyata (ba dole ba)',
+      backToLogin: 'Komawa shafin shiga',
+      yourReferralCode: 'Lambar gayyatarka',
+      fileChosen: 'Fayil ɗin da aka zaɓa',
+      choosePlan: 'Zaɓi tsarin jarin da kake so:',
+      planP1: 'P1 — Kwanaki 7',
+      planP2: 'P2 — Kwanaki 14',
+      planP3: 'P3 — Kwanaki 30',
+      chooseAmount: 'Zaɓi adadin jarinka',
+      selectedAmount: 'Adadin da ka zaɓa',
+      addInvestment: 'Saka jari yanzu',
+      tierDetails: 'Bayani kan tsarin',
+      duration7: 'Tsawon lokaci: kwanaki 7',
+      duration14: 'Tsawon lokaci: kwanaki 14',
+      duration30: 'Tsawon lokaci: kwanaki 30',
+      simulationNotice: 'Kwaikwayo ne kawai; ba a aiwatar da biyan kuɗi na gaske kuma ba a tabbatar da riba ba.',
+      principalTitle: 'Cire jarina da ribata',
+      principalInfo: 'Wannan buƙata ta shafi jarin P1, P2 da P3 ne kawai da suka kai lokacin cikawa.',
+      unclaimedInfo: 'Za a haɗa jarin da ribar da ba a cire ba cikin buƙata guda.',
+      requestPrincipal: 'Nemi cire jarin',
+      weeklyAvailable: 'Ribar mako-mako da ake da ita',
+      weeklyCalculated: 'Ana lissafa ta bayan kammala kowane kwanaki 7.',
+      requestProfit: 'Nemi cire ribar',
+      profitHistory: 'Tarihin ribar mako-mako',
+      noProfitHistory: 'Ba a samu ribar da aka rubuta ba tukuna.',
+      week: 'Mako',
+      status: 'Matsayi',
+      availableStatus: 'Akwai',
+      waitingStatus: 'Ana jira',
+      paidSimulation: 'An biya (kwaikwayo)',
+      weeklyProfitSettings: 'Saitunan ribar mako-mako',
+      profitP1: 'Ribar mako-mako P1 (2,000 zuwa 100,000 FCFA) - %',
+      profitP2: 'Ribar mako-mako P2 (100,001 zuwa 500,000 FCFA) - %',
+      profitP3: 'Ribar mako-mako P3 (500,001 zuwa 1,000,000 FCFA) - %',
     },
     ar: {
       dashboard: "لوحة التحكم",
@@ -304,6 +523,12 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       noRequests: "لا توجد طلبات",
       deposit: "إيداع الأموال",
       investTitle: "استثمار",
+      oldInvestment: "استثمار سابق",
+      historyFormula: "خطة الاستثمار",
+      historyDuration: "المدة",
+      historyRate: "نسبة الربح الأسبوعي",
+      historyMaturity: "تاريخ الاستحقاق",
+      historyDate: "تاريخ الاستثمار",
       withdrawTitle: "سحب الأموال",
       searchTitle: "بحث",
       communityTitle: "المجتمع",
@@ -399,6 +624,37 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       referralCode: "رمز الدعوة (اختياري)",
       backToLogin: "العودة إلى تسجيل الدخول",
       yourReferralCode: "رمز دعوتك",
+      fileChosen: 'الملف المحدد',
+      choosePlan: 'اختر خطة الاستثمار التي تريدها:',
+      planP1: 'P1 — 7 أيام',
+      planP2: 'P2 — 14 يومًا',
+      planP3: 'P3 — 30 يومًا',
+      chooseAmount: 'اختر مبلغ استثمارك',
+      selectedAmount: 'المبلغ المحدد',
+      addInvestment: 'استثمر الآن',
+      tierDetails: 'تفاصيل الخطة',
+      duration7: 'المدة: 7 أيام',
+      duration14: 'المدة: 14 يومًا',
+      duration30: 'المدة: 30 يومًا',
+      simulationNotice: 'محاكاة فقط؛ لا تتم أي مدفوعات حقيقية ولا يوجد ربح مضمون.',
+      principalTitle: 'سحب رأس المال والأرباح',
+      principalInfo: 'يخص هذا الطلب استثمارات P1 وP2 وP3 التي وصلت إلى تاريخ الاستحقاق فقط.',
+      unclaimedInfo: 'سيتم جمع رأس المال والأرباح المتاحة غير المسحوبة في طلب واحد.',
+      requestPrincipal: 'طلب سحب رأس المال',
+      weeklyAvailable: 'الأرباح الأسبوعية المتاحة',
+      weeklyCalculated: 'يتم احتسابها بعد كل فترة كاملة مدتها 7 أيام.',
+      requestProfit: 'طلب سحب الأرباح',
+      profitHistory: 'سجل الأرباح الأسبوعية',
+      noProfitHistory: 'لا توجد أرباح مسجلة حتى الآن.',
+      week: 'الأسبوع',
+      status: 'الحالة',
+      availableStatus: 'متاح',
+      waitingStatus: 'قيد الانتظار',
+      paidSimulation: 'مدفوع (محاكاة)',
+      weeklyProfitSettings: 'إعدادات الأرباح الأسبوعية',
+      profitP1: 'ربح P1 الأسبوعي (2,000 إلى 100,000 FCFA) - %',
+      profitP2: 'ربح P2 الأسبوعي (100,001 إلى 500,000 FCFA) - %',
+      profitP3: 'ربح P3 الأسبوعي (500,001 إلى 1,000,000 FCFA) - %',
     },
   };
 
@@ -1322,7 +1578,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
   <div className="balance-card">
     <p>{t.totalBalance}</p>
-    <h1>{total.toLocaleString("fr-FR")} FCFA</h1>
+    <h1>{Number(wallet?.wallet?.balance || 0).toLocaleString("fr-FR")} FCFA</h1>
     <small>{t.dashboardSubtitle}</small>
   </div>
 
@@ -1430,7 +1686,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 />
 
 {depositReceipt && (
-  <p>Fichier choisi : {depositReceipt.name}</p>
+  <p>{t.fileChosen}: {depositReceipt.name}</p>
 )}<p>{t.amountEntered}: {depositAmount || "0"} FCFA</p>
           <button
   type="button"
@@ -1448,14 +1704,14 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
       {activePage === "invest" && (
         <section className="page-card page-invest">
-          <h2>Saka Jari</h2>
-          <p>Zaɓi tsarin jarin da kake so:</p>
+          <h2>{t.investTitle}</h2>
+          <p>{t.choosePlan}</p>
 
           <div className="amount-options">
             {[
-              { id: "P1", label: "P1 — Kwanaki 7", range: "2,000–100,000 FCFA" },
-              { id: "P2", label: "P2 — Kwanaki 14", range: "100,001–500,000 FCFA" },
-              { id: "P3", label: "P3 — Kwanaki 30", range: "500,001–1,000,000 FCFA" },
+              { id: "P1", label: t.planP1, range: "2,000–100,000 FCFA" },
+              { id: "P2", label: t.planP2, range: "100,001–500,000 FCFA" },
+              { id: "P3", label: t.planP3, range: "500,001–1,000,000 FCFA" },
             ].map((tier) => (
               <button
                 type="button"
@@ -1473,7 +1729,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
             ))}
           </div>
 
-          <h3>Zaɓi adadin jarinka</h3>
+          <h3>{t.chooseAmount}</h3>
           <div className="amount-options">
             {(selectedTier === "P1"
               ? [2000, 5000, 10000, 20000, 50000, 70000, 80000, 100000]
@@ -1492,26 +1748,26 @@ const [depositReceipt, setDepositReceipt] = useState(null);
             ))}
           </div>
 
-          <p>Adadin da ka zaɓa: <strong>{amount ? Number(amount).toLocaleString("fr-FR") : "—"} FCFA</strong></p>
+          <p>{t.selectedAmount}: <strong>{amount ? Number(amount).toLocaleString("fr-FR") : "—"} FCFA</strong></p>
 
           <button
             type="button"
             onClick={() => addInvestment()}
             disabled={loading || !amount}
           >
-            {loading ? "..." : "Saka jari"}
+            {loading ? "..." : t.addInvestment}
           </button>
 
           <div className="stat-card">
-            <h3>Bayani kan tsarin {selectedTier}</h3>
+            <h3>{t.tierDetails} {selectedTier}</h3>
             <p>
               {selectedTier === "P1"
-                ? "Tsawon lokaci: kwanaki 7"
+                ? t.duration7
                 : selectedTier === "P2"
-                  ? "Tsawon lokaci: kwanaki 14"
-                  : "Tsawon lokaci: kwanaki 30"}
+                  ? t.duration14
+                  : t.duration30}
             </p>
-            <small>Wannan tsarin gwaji ne. Ba a tabbatar da riba ko biyan kuɗi na gaske ba.</small>
+            <small>{t.simulationNotice}</small>
           </div>
         </section>
       )}
@@ -1585,36 +1841,34 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                 </form>
               
                 <div className="stat-card">
-                  <h3>Retirer mon capital + mes bénéfices</h3>
+                  <h3>{t.principalTitle}</h3>
                   <p>
-                    Cette demande concerne uniquement les investissements
-                    P1, P2 et P3 ayant atteint leur date de maturité.
+                    {t.principalInfo}
                   </p>
                   <p>
-                    Le capital et les bénéfices disponibles non réclamés
-                    seront regroupés dans une seule demande.
+                    {t.unclaimedInfo}
                   </p>
                   <button
                     type="button"
                     disabled={loading}
                     onClick={requestPrincipalWithdrawal}
                   >
-                    {loading ? "..." : "Demander le retrait du capital"}
+                    {loading ? "..." : t.requestPrincipal}
                   </button>
                   <small>
-                    Mode simulation — aucun paiement réel n'est effectué.
+                    {t.simulationNotice}
                   </small>
                 </div>
 
                 <div className="stat-card">
-                  <h3>Bénéfices hebdomadaires disponibles</h3>
+                  <h3>{t.weeklyAvailable}</h3>
                   <strong>{Number(availableProfit).toLocaleString("fr-FR")} FCFA</strong>
-                  <p>Calculés après chaque période complète de 7 jours.</p>
+                  <p>{t.weeklyCalculated}</p>
                   <button type="button" disabled={loading || Number(availableProfit) <= 0}
                     onClick={requestProfitWithdrawal}>
-                    {loading ? "..." : "Demander le retrait des bénéfices"}
+                    {loading ? "..." : t.requestProfit}
                   </button>
-                  <small>Mode simulation — aucun paiement réel n'est effectué.</small>
+                  <small>{t.simulationNotice}</small>
                 </div>
 </section>
             )}
@@ -1661,23 +1915,23 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                   investments.map(item => (
                   <div className="stat-card" key={item.id}>
                     <strong>{Number(item.amount).toLocaleString("fr-FR")} FCFA</strong>
-                    <p>Formule : {item.tier || "Ancien investissement"}</p>
-                    {item.duration_days ? <p>Durée : {item.duration_days} jours</p> : null}
-                    {item.weekly_profit_rate != null ? <p>Taux hebdomadaire : {item.weekly_profit_rate}%</p> : null}
-                    {item.maturity_date ? <p>Échéance : {new Date(item.maturity_date).toLocaleDateString("fr-FR")}</p> : null}
-                    <p>Date : {item.created_at}</p>
+                    <p>{t.historyFormula} : {item.tier || t.oldInvestment}</p>
+                    {item.duration_days ? <p>{t.historyDuration} : {item.duration_days} {language === "ha" ? "kwanaki" : language === "ar" ? "يومًا" : "jours"}</p> : null}
+                    {item.weekly_profit_rate != null ? <p>{t.historyRate} : {item.weekly_profit_rate}%</p> : null}
+                    {item.maturity_date ? <p>{t.historyMaturity} : {new Date(item.maturity_date).toLocaleDateString(language === "ha" ? "ha-NE" : language === "ar" ? "ar" : "fr-FR")}</p> : null}
+                    <p>{t.historyDate} : {item.created_at}</p>
                   </div>
                 ))
                 }
 
-                <h3>Historique des bénéfices hebdomadaires</h3>
+                <h3>{t.profitHistory}</h3>
                 {profitHistory.length === 0 ? (
-                  <p>Aucun bénéfice enregistré pour le moment.</p>
+                  <p>{t.noProfitHistory}</p>
                 ) : profitHistory.map(item => (
                   <div className="stat-card" key={item.id}>
                     <strong>{Number(item.amount).toLocaleString("fr-FR")} FCFA</strong>
-                    <p>Semaine : {item.period_number}</p>
-                    <p>Statut : {item.status === "available" ? "Disponible" : item.status === "pending" ? "En attente" : item.status === "paid" ? "Payé (simulation)" : item.status}</p>
+                    <p>{t.week} : {item.period_number}</p>
+                    <p>{t.status} : {item.status === "available" ? t.availableStatus : item.status === "pending" ? t.waitingStatus : item.status === "paid" ? t.paidSimulation : item.status}</p>
                     <p>{item.created_at}</p>
                   </div>
                 ))}
@@ -1746,6 +2000,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
                 >
+                  <option value="ha">Hausa</option>
                   <option value="fr">Français</option>
                   <option value="ar">العربية</option>
                 </select>
@@ -1803,9 +2058,9 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       })}
     />
 
-    <h4>Paramètres des profits hebdomadaires</h4>
+    <h4>{t.weeklyProfitSettings}</h4>
 
-    <label>Profit hebdomadaire P1 (2 000 à 100 000 FCFA) - %</label>
+    <label>{t.profitP1}</label>
     <input
       type="number"
       min="0"
@@ -1818,7 +2073,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       })}
     />
 
-    <label>Profit hebdomadaire P2 (100 001 à 500 000 FCFA) - %</label>
+    <label>{t.profitP2}</label>
     <input
       type="number"
       min="0"
@@ -1831,7 +2086,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       })}
     />
 
-    <label>Profit hebdomadaire P3 (500 001 à 1 000 000 FCFA) - %</label>
+    <label>{t.profitP3}</label>
     <input
       type="number"
       min="0"
