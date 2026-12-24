@@ -1441,18 +1441,6 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       <main>
         {!user && !adminToken && (
           <>
-            <div className="investment-card">
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginMode("admin");
-                  setMessage("");
-                }}
-                disabled={loginMode === "admin"}
-              >
-                {t.admin}
-              </button>
-            </div>
 
             {loginMode === "user" ? (
               <>
