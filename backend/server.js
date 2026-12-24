@@ -609,9 +609,15 @@ app.post("/investments", requireUser, (req, res) => {
             Number(readInvestmentSetting("max_investment", "1000000"))
         );
 
-        if (amount < min || amount > max) {
+        const allowedAmounts = new Set([
+            2000, 5000, 10000, 20000, 50000, 70000, 80000, 100000,
+            100001, 150000, 200000, 250000, 300000, 350000, 400000, 500000,
+            500001, 600000, 700000, 750000, 800000, 850000, 900000, 1000000
+        ]);
+
+        if (amount < min || amount > max || !allowedAmounts.has(amount)) {
             return res.status(400).json({
-                message: `Le montant doit être compris entre ${min} et ${max} FCFA.`
+                message: "Da fatan zaɓi ɗaya daga cikin adadin jarin da aka amince da su."
             });
         }
 

@@ -21,6 +21,7 @@ function App() {
   const [registerPassword, setRegisterPassword] = useState("");
   const [referralCode, setReferralCode] = useState("");
   const [amount, setAmount] = useState("");
+  const [selectedTier, setSelectedTier] = useState("P1");
   const [investments, setInvestments] = useState([]);
   const [availableProfit, setAvailableProfit] = useState(0);
   const [profitHistory, setProfitHistory] = useState([]);
@@ -725,12 +726,17 @@ const [depositReceipt, setDepositReceipt] = useState(null);
   }
 
   async function addInvestment(e) {
-    e.preventDefault();
+    if (e?.preventDefault) e.preventDefault();
 
     const value = Number(amount);
+    const allowedAmounts = [
+      2000, 5000, 10000, 20000, 50000, 70000, 80000, 100000,
+      100001, 150000, 200000, 250000, 300000, 350000, 400000, 500000,
+      500001, 600000, 700000, 750000, 800000, 850000, 900000, 1000000
+    ];
 
-    if (!Number.isSafeInteger(value) || value < 2000) {
-      setMessage("L’investissement minimum est de 2 000 FCFA.");
+    if (!Number.isSafeInteger(value) || !allowedAmounts.includes(value)) {
+      setMessage("Zaɓi ɗaya daga cikin adadin jarin da aka nuna.");
       return;
     }
 
@@ -1441,46 +1447,74 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       )}
 
       {activePage === "invest" && (
-              <section className="page-card page-invest">
-                <h2>{t.investTitle}</h2>
-                <p>{t.minimum}</p>
+        <section className="page-card page-invest">
+          <h2>Saka Jari</h2>
+          <p>Zaɓi tsarin jarin da kake so:</p>
 
-                <div className="amount-options">
-                  {[2000, 5000, 10000, 20000, 50000, 100000].map((value) => (
-                    <button
-                      type="button"
-                      key={value}
-                      onClick={() => setAmount(String(value))}
-                    >
-                      {value.toLocaleString("fr-FR")} FCFA
-                    </button>
-                  ))}
-                </div>
+          <div className="amount-options">
+            {[
+              { id: "P1", label: "P1 — Kwanaki 7", range: "2,000–100,000 FCFA" },
+              { id: "P2", label: "P2 — Kwanaki 14", range: "100,001–500,000 FCFA" },
+              { id: "P3", label: "P3 — Kwanaki 30", range: "500,001–1,000,000 FCFA" },
+            ].map((tier) => (
+              <button
+                type="button"
+                key={tier.id}
+                className={selectedTier === tier.id ? "selected" : ""}
+                onClick={() => {
+                  setSelectedTier(tier.id);
+                  setAmount("");
+                }}
+              >
+                <strong>{tier.label}</strong>
+                <br />
+                <small>{tier.range}</small>
+              </button>
+            ))}
+          </div>
 
-                <form onSubmit={addInvestment}>
-                  <input
-                    type="number"
-                    min="2000"
-                    step="1"
-                    placeholder={t.amount}
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    required
-                  />
-                  <button type="submit" disabled={loading}>
-                    {loading ? "..." : t.submit}
-                  </button>
-                </form>
+          <h3>Zaɓi adadin jarinka</h3>
+          <div className="amount-options">
+            {(selectedTier === "P1"
+              ? [2000, 5000, 10000, 20000, 50000, 70000, 80000, 100000]
+              : selectedTier === "P2"
+                ? [100001, 150000, 200000, 250000, 300000, 350000, 400000, 500000]
+                : [500001, 600000, 700000, 750000, 800000, 850000, 900000, 1000000]
+            ).map((value) => (
+              <button
+                type="button"
+                key={value}
+                className={Number(amount) === value ? "selected" : ""}
+                onClick={() => setAmount(String(value))}
+              >
+                {value.toLocaleString("fr-FR")} FCFA
+              </button>
+            ))}
+          </div>
 
-                <div className="stat-card">
-                  <h3>{t.investmentExample} (20%)</h3>
-                  <p>{t.principal}: {Number(amount || 0).toLocaleString("fr-FR")} FCFA</p>
-                  <p>{t.example20}: {(Number(amount || 0) * 0.2).toLocaleString("fr-FR")} FCFA</p>
-                  <p>{t.exampleTotal}: {(Number(amount || 0) * 1.2).toLocaleString("fr-FR")} FCFA</p>
-                  <small>{t.testCalculation}</small>
-                </div>
-              </section>
-            )}
+          <p>Adadin da ka zaɓa: <strong>{amount ? Number(amount).toLocaleString("fr-FR") : "—"} FCFA</strong></p>
+
+          <button
+            type="button"
+            onClick={() => addInvestment()}
+            disabled={loading || !amount}
+          >
+            {loading ? "..." : "Saka jari"}
+          </button>
+
+          <div className="stat-card">
+            <h3>Bayani kan tsarin {selectedTier}</h3>
+            <p>
+              {selectedTier === "P1"
+                ? "Tsawon lokaci: kwanaki 7"
+                : selectedTier === "P2"
+                  ? "Tsawon lokaci: kwanaki 14"
+                  : "Tsawon lokaci: kwanaki 30"}
+            </p>
+            <small>Wannan tsarin gwaji ne. Ba a tabbatar da riba ko biyan kuɗi na gaske ba.</small>
+          </div>
+        </section>
+      )}
 
             {activePage === "withdraw" && (
               <section className="page-card page-withdraw">
