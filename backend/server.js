@@ -54,6 +54,17 @@ const uploadReceipt = multer({
 app.use(cors());
 app.use(express.json());
 
+app.use((req, res, next) => {
+    console.log(
+        "INCOMING REQUEST:",
+        req.method,
+        req.url,
+        "ORIGIN:",
+        req.headers.origin || "none"
+    );
+    next();
+});
+
 let db;
 const adminTokens = new Set();
 const userTokens = new Map();
