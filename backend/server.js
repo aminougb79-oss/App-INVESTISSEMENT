@@ -51,9 +51,6 @@ const uploadReceipt = multer({
     }
 });
 
-app.use(cors());
-app.use(express.json());
-
 app.use((req, res, next) => {
     console.log(
         "INCOMING REQUEST:",
@@ -64,6 +61,10 @@ app.use((req, res, next) => {
     );
     next();
 });
+
+app.use(cors());
+app.use(express.json());
+
 
 let db;
 const adminTokens = new Set();
