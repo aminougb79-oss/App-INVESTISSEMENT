@@ -2033,6 +2033,18 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                   <option value="fr">Français</option>
                   <option value="ar">العربية</option>
                 </select>
+
+                <div className="stat-card">
+                  <h3>Sabon APP INVESTISSEMENT</h3>
+                  <p>Sauke sabon sigar manhajar Android.</p>
+                  <a
+                    href="https://github.com/aminougb79-oss/App-INVESTISSEMENT/releases/latest/download/APP-INVESTISSEMENT.apk"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Sauke sabon APK
+                  </a>
+                </div>
               </section>
             )}
 
