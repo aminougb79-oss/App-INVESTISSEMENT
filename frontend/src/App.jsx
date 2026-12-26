@@ -1,6 +1,7 @@
 
 
 import { useEffect, useState } from "react";
+import { App as CapacitorApp } from "@capacitor/app";
 import "./App.css";
 
 const API = import.meta.env.VITE_API_URL || "https://app-investissement-api.onrender.com";
@@ -48,32 +49,51 @@ function App() {
 
   function goBack() {
     setMessage("");
-    if (pageHistory.length > 0) {
-      window.history.back();
-    } else if (activePage !== "home") {
+    setPageHistory((previous) => {
+      if (previous.length > 0) {
+        const next = [...previous];
+        const page = next.pop();
+        setActivePageState(page);
+        return next;
+      }
+
       setActivePageState("home");
-    }
+      return [];
+    });
   }
 
   useEffect(() => {
     function handleBrowserBack() {
-      setMessage("");
-      setPageHistory((previous) => {
-        if (previous.length === 0) {
-          setActivePageState("home");
-          return [];
-        }
-
-        const previousPages = [...previous];
-        const page = previousPages.pop();
-        setActivePageState(page);
-        return previousPages;
-      });
+      goBack();
     }
 
     window.addEventListener("popstate", handleBrowserBack);
     return () => window.removeEventListener("popstate", handleBrowserBack);
-  }, []);
+  }, [activePage, pageHistory]);
+
+  useEffect(() => {
+    let listener;
+    let cancelled = false;
+
+    CapacitorApp.addListener("backButton", () => {
+      if (activePage !== "home" || pageHistory.length > 0) {
+        goBack();
+      } else {
+        CapacitorApp.exitApp();
+      }
+    }).then((result) => {
+      if (cancelled) {
+        result.remove();
+      } else {
+        listener = result;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (listener) listener.remove();
+    };
+  }, [activePage, pageHistory]);
   const [transactionSearch, setTransactionSearch] = useState("");
   const [depositAmount, setDepositAmount] = useState("2000");
   const [depositMethod, setDepositMethod] = useState("nita");
@@ -179,15 +199,16 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       historyNav: "Historique",
       profileNav: "Profil",
       settingsNav: "Paramètres",
+      appUpdateTitle: "Nouvelle version",
+      appUpdateDescription: "Télécharger la nouvelle version Android.",
+      downloadApk: "Télécharger l’APK",
       depositIntro: "Ajoutez de l'argent à votre compte.",
       depositAmount: "Montant à déposer",
       choosePayment: "Choisissez le moyen de paiement",
       chooseReceipt: "Choisir un reçu de paiement",
       continue: "Continuer",
       searchPlaceholder: "Rechercher un montant ou un numéro de compte...",
-      investmentExample: "Exemple de calcul d'investissement",
-      demoWarning: "Démo uniquement. Aucun paiement réel.",
-      totalBalance: "Solde total de votre compte",
+      investmentExample: "Exemple de calcul d'investissement",      totalBalance: "Solde total de votre compte",
       dashboardSubtitle: "Tableau de bord de votre compte",
       accountActions: "Actions de votre compte",
       paymentChosen: "Mode de paiement choisi",
@@ -312,7 +333,6 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       history: 'Tarihin jarin da aka saka',
       empty: 'Ba a saka jari ba tukuna',
       logout: 'Fita',
-      notice: 'Bayanan gwaji kawai',
       admin: 'Shafin mai gudanarwa',
       adminLogin: 'Shigar mai gudanarwa',
       adminPassword: 'Kalmar sirrin mai gudanarwa',
@@ -361,6 +381,9 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       historyNav: 'Tarihi',
       profileNav: 'Asusu',
       settingsNav: 'Saituna',
+      appUpdateTitle: 'Sabon sigar manhaja',
+      appUpdateDescription: 'Sauke sabon sigar manhajar Android.',
+      downloadApk: '{t.downloadApk}',
       depositIntro: 'Ƙara kuɗi a asusunka.',
       depositAmount: 'Adadin kuɗin da za a saka',
       choosePayment: 'Zaɓi hanyar biyan kuɗi',
@@ -542,6 +565,9 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       historyNav: "السجل",
       profileNav: "الملف الشخصي",
       settingsNav: "الإعدادات",
+      appUpdateTitle: "إصدار جديد",
+      appUpdateDescription: "تحميل أحدث نسخة من تطبيق Android.",
+      downloadApk: "تحميل APK الجديد",
       depositIntro: "أضف الأموال إلى حسابك.",
       depositAmount: "المبلغ المراد إيداعه",
       choosePayment: "اختر طريقة الدفع",
@@ -760,7 +786,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
           ? "Connexion réussie !"
           : language === "ar"
             ? "تم تسجيل الدخول بنجاح!"
-            : "Connexion réussie !"
+            : "An shiga cikin nasara!"
       );
     } catch (error) {
       setMessage(error.message || "Erreur de connexion au serveur.");
@@ -2035,8 +2061,8 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                 </select>
 
                 <div className="stat-card">
-                  <h3>Sabon APP INVESTISSEMENT</h3>
-                  <p>Sauke sabon sigar manhajar Android.</p>
+                  <h3>{t.appUpdateTitle}</h3>
+                  <p>{t.appUpdateDescription}</p>
                   <a
                     href="https://github.com/aminougb79-oss/App-INVESTISSEMENT/releases/latest/download/APP-INVESTISSEMENT.apk"
                     target="_blank"
