@@ -1,6 +1,6 @@
 
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import "./App.css";
 
@@ -38,28 +38,41 @@ function App() {
   const [activePage, setActivePageState] = useState("home");
   const [pageHistory, setPageHistory] = useState([]);
 
+  const activePageRef = useRef(activePage);
+  const pageHistoryRef = useRef(pageHistory);
+
+  activePageRef.current = activePage;
+  pageHistoryRef.current = pageHistory;
+
   function setActivePage(page) {
-    if (page === activePage) return;
+    if (page === activePageRef.current) return;
 
     setMessage("");
-    setPageHistory((previous) => [...previous, activePage]);
+    const nextHistory = [...pageHistoryRef.current, activePageRef.current];
+    pageHistoryRef.current = nextHistory;
+    setPageHistory(nextHistory);
+    activePageRef.current = page;
     setActivePageState(page);
     window.history.pushState({ appPage: page }, "", `#${page}`);
   }
 
   function goBack() {
     setMessage("");
-    setPageHistory((previous) => {
-      if (previous.length > 0) {
-        const next = [...previous];
-        const page = next.pop();
-        setActivePageState(page);
-        return next;
-      }
 
+    const previousPages = [...pageHistoryRef.current];
+
+    if (previousPages.length > 0) {
+      const previousPage = previousPages.pop();
+      pageHistoryRef.current = previousPages;
+      activePageRef.current = previousPage;
+      setPageHistory(previousPages);
+      setActivePageState(previousPage);
+    } else {
+      pageHistoryRef.current = [];
+      activePageRef.current = "home";
+      setPageHistory([]);
       setActivePageState("home");
-      return [];
-    });
+    }
   }
 
   useEffect(() => {
@@ -68,15 +81,15 @@ function App() {
     }
 
     window.addEventListener("popstate", handleBrowserBack);
-    return () => window.removeEventListener("popstate", handleBrowserBack);
-  }, [activePage, pageHistory]);
 
-  useEffect(() => {
     let listener;
     let cancelled = false;
 
     CapacitorApp.addListener("backButton", () => {
-      if (activePage !== "home" || pageHistory.length > 0) {
+      if (
+        activePageRef.current !== "home" ||
+        pageHistoryRef.current.length > 0
+      ) {
         goBack();
       } else {
         CapacitorApp.exitApp();
@@ -87,13 +100,17 @@ function App() {
       } else {
         listener = result;
       }
+    }).catch((error) => {
+      console.error("Back button listener error:", error);
     });
 
     return () => {
       cancelled = true;
+      window.removeEventListener("popstate", handleBrowserBack);
       if (listener) listener.remove();
     };
-  }, [activePage, pageHistory]);
+  }, []);
+
   const [transactionSearch, setTransactionSearch] = useState("");
   const [depositAmount, setDepositAmount] = useState("2000");
   const [depositMethod, setDepositMethod] = useState("nita");
@@ -383,7 +400,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       settingsNav: 'Saituna',
       appUpdateTitle: 'Sabon sigar manhaja',
       appUpdateDescription: 'Sauke sabon sigar manhajar Android.',
-      downloadApk: '{t.downloadApk}',
+      downloadApk: 'Sauke sabon APK',
       depositIntro: 'Ƙara kuɗi a asusunka.',
       depositAmount: 'Adadin kuɗin da za a saka',
       choosePayment: 'Zaɓi hanyar biyan kuɗi',
@@ -2068,7 +2085,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Sauke sabon APK
+                    {t.downloadApk}
                   </a>
                 </div>
               </section>
