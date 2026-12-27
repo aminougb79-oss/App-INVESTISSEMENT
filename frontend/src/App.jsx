@@ -1625,7 +1625,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                   </>
                 ) : (
                   <>
-                    <h2>{t.login}</h2>
+
 
                     <form onSubmit={login}>
                       <input
