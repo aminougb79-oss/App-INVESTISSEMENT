@@ -112,6 +112,16 @@ function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get("ref");
+
+    if (ref) {
+      setReferralCode(ref.toUpperCase());
+      setShowRegister(true);
+    }
+  }, []);
+
   const [transactionSearch, setTransactionSearch] = useState("");
   const [depositAmount, setDepositAmount] = useState("2000");
   const [depositMethod, setDepositMethod] = useState("nita");
