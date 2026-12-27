@@ -193,6 +193,31 @@ app.get("/admin/settings", requireAdmin, (req, res) => {
     res.json({ settings });
 });
 
+// PUBLIC INVESTMENT RATES: show admin-configured rates to users
+app.get("/investment-rates", (req, res) => {
+    try {
+        const result = db.exec(
+            "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('p1_profit_rate', 'p2_profit_rate', 'p3_profit_rate')"
+        );
+        const rates = {
+            p1_profit_rate: "0",
+            p2_profit_rate: "0",
+            p3_profit_rate: "0"
+        };
+        if (result.length > 0) {
+            for (const row of result[0].values) {
+                rates[row[0]] = row[1];
+            }
+        }
+        res.json({ rates, profitUnit: "per_completed_week", demoOnly: true });
+    } catch (error) {
+        console.error("PUBLIC INVESTMENT RATES ERROR:", error);
+        res.status(500).json({
+            message: "Impossible de charger les taux d'investissement."
+        });
+    }
+});
+
 // ADMIN SETTINGS: CANZA SAITUNAN APP
 app.put("/admin/settings", requireAdmin, (req, res) => {
     try {

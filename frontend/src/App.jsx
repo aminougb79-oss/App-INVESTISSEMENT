@@ -24,6 +24,7 @@ function App() {
   const [referralCode, setReferralCode] = useState("");
   const [amount, setAmount] = useState("");
   const [selectedTier, setSelectedTier] = useState("P1");
+  const [investmentRates, setInvestmentRates] = useState(null);
   const [investments, setInvestments] = useState([]);
   const [referralCount, setReferralCount] = useState(0);
   const [availableProfit, setAvailableProfit] = useState(0);
@@ -329,6 +330,10 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       availableStatus: 'Disponible',
       waitingStatus: 'En attente',
       paidSimulation: 'Payé (simulation)',
+      estimatedWeeklyProfit: 'Profit estimé par semaine',
+      estimatedTotalProfit: 'Profit estimé sur toute la durée',
+      estimatedFinalAmount: 'Capital + profit estimé',
+      ratesLoading: 'Chargement des taux...',
       weeklyProfitSettings: 'Paramètres des profits hebdomadaires',
       profitP1: 'Profit hebdomadaire P1 (2 000 à 100 000 FCFA) - %',
       profitP2: 'Profit hebdomadaire P2 (100 001 à 500 000 FCFA) - %',
@@ -512,6 +517,10 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       availableStatus: 'Akwai',
       waitingStatus: 'Ana jira',
       paidSimulation: 'An biya (kwaikwayo)',
+      estimatedWeeklyProfit: 'Ribar da ake tsammani a kowane sati',
+      estimatedTotalProfit: 'Jimillar ribar da ake tsammani',
+      estimatedFinalAmount: 'Jari da ribar da ake tsammani',
+      ratesLoading: 'Ana loda kaso...',
       weeklyProfitSettings: 'Saitunan ribar mako-mako',
       profitP1: 'Ribar mako-mako P1 (2,000 zuwa 100,000 FCFA) - %',
       profitP2: 'Ribar mako-mako P2 (100,001 zuwa 500,000 FCFA) - %',
@@ -697,6 +706,10 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       availableStatus: 'متاح',
       waitingStatus: 'قيد الانتظار',
       paidSimulation: 'مدفوع (محاكاة)',
+      estimatedWeeklyProfit: 'الربح المتوقع أسبوعياً',
+      estimatedTotalProfit: 'إجمالي الربح المتوقع طوال المدة',
+      estimatedFinalAmount: 'رأس المال + الربح المتوقع',
+      ratesLoading: 'جارٍ تحميل النسب...',
       weeklyProfitSettings: 'إعدادات الأرباح الأسبوعية',
       profitP1: 'ربح P1 الأسبوعي (2,000 إلى 100,000 FCFA) - %',
       profitP2: 'ربح P2 الأسبوعي (100,001 إلى 500,000 FCFA) - %',
@@ -705,6 +718,36 @@ const [depositReceipt, setDepositReceipt] = useState(null);
   };
 
   const t = words[language] || words.fr;
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API}/investment-rates`)
+      .then((response) => {
+        if (!response.ok) throw new Error("Unable to load rates");
+        return response.json();
+      })
+      .then((data) => {
+        if (!cancelled) setInvestmentRates(data.rates || {});
+      })
+      .catch((error) => console.error("Investment rates error:", error));
+    return () => { cancelled = true; };
+  }, []);
+
+  const selectedDurationDays =
+    selectedTier === "P1" ? 7 : selectedTier === "P2" ? 14 : 30;
+
+  const selectedWeeklyRate = investmentRates
+    ? Number(investmentRates[`p${selectedTier.slice(1)}_profit_rate`] || 0)
+    : null;
+
+  const estimatedWeeklyProfit =
+    amount && selectedWeeklyRate !== null
+      ? Math.round(Number(amount) * selectedWeeklyRate / 100)
+      : 0;
+
+  const estimatedCompletedWeeks = Math.floor(selectedDurationDays / 7);
+  const estimatedTotalProfit = estimatedWeeklyProfit * estimatedCompletedWeeks;
+
   useEffect(() => {
     localStorage.setItem("invest_language", language);
 
@@ -1822,6 +1865,20 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
           <p>{t.selectedAmount}: <strong>{amount ? Number(amount).toLocaleString("fr-FR") : "—"} FCFA</strong></p>
 
+          <div className="stat-card investment-profit-estimate">
+            <h3>{t.estimatedTotalProfit}</h3>
+            {selectedWeeklyRate === null ? (
+              <p>{t.ratesLoading}</p>
+            ) : (
+              <>
+                <p>{t.estimatedWeeklyProfit}: <strong>{amount ? estimatedWeeklyProfit.toLocaleString("fr-FR") : "—"} FCFA</strong> ({selectedWeeklyRate}%)</p>
+                <p>{t.estimatedTotalProfit}: <strong>{amount ? estimatedTotalProfit.toLocaleString("fr-FR") : "—"} FCFA</strong></p>
+                <p>{t.estimatedFinalAmount}: <strong>{amount ? (Number(amount) + estimatedTotalProfit).toLocaleString("fr-FR") : "—"} FCFA</strong></p>
+                <small>{t.simulationNotice}</small>
+              </>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => addInvestment()}
@@ -2091,7 +2148,8 @@ const [depositReceipt, setDepositReceipt] = useState(null);
               </section>
             )}
 
-            <nav className="app-bottom-nav">
+            {!adminToken && (
+<nav className="app-bottom-nav">
               <button type="button" onClick={() => setActivePage("home")}>
                 <span>🏠</span>
                 <small>{t.home}</small>
@@ -2109,6 +2167,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                 <small>{t.settingsNav}</small>
               </button>
             </nav>
+)}
             </>
         )}
 
