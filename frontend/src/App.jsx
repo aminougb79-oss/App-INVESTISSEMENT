@@ -115,6 +115,7 @@ function App() {
   const [transactionSearch, setTransactionSearch] = useState("");
   const [depositAmount, setDepositAmount] = useState("2000");
   const [depositMethod, setDepositMethod] = useState("nita");
+  const [depositStep, setDepositStep] = useState(1);
 const [depositReceipt, setDepositReceipt] = useState(null);
 
   const [withdrawAmount, setWithdrawAmount] = useState("");
@@ -315,7 +316,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       duration7: 'Durée : 7 jours',
       duration14: 'Durée : 14 jours',
       duration30: 'Durée : 30 jours',
-      simulationNotice: "Simulation uniquement ; aucun paiement réel n'est effectué et aucun bénéfice n'est garanti.",
+      simulationNotice: "ribar granti",
       principalTitle: 'Retirer mon capital et mes bénéfices',
       principalInfo: 'Cette demande concerne uniquement les investissements P1, P2 et P3 arrivés à maturité.',
       unclaimedInfo: 'Le capital et les bénéfices disponibles non réclamés seront regroupés dans une seule demande.',
@@ -1088,6 +1089,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       );
 
       setDepositReceipt(null);
+      setDepositStep(1);
     } catch (error) {
       setMessage(error.message || "Erreur de connexion au serveur.");
     } finally {
@@ -1765,55 +1767,134 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
             {activePage === "deposit" && (
         <section className="page-card page-deposit">
-          <button type="button" onClick={goBack} className="back-button">
-            ← {t.back}
-          </button>
           <h2>{t.deposit}</h2>
           <p>{t.depositIntro}</p>
 
-          <div className="stat-card">
-            <h3>{t.depositAmount}</h3>
-            <input
-              type="number"
-              min="1000"
-              value={depositAmount}
-              onChange={(e) => setDepositAmount(e.target.value)}
-              placeholder={`${t.example}: 2000`}
-            />
-            <h3>{t.choosePayment}</h3>
-            <select
-              value={depositMethod}
-              onChange={(e) => setDepositMethod(e.target.value)}
-            >
-              <option value="nita">NITA</option>
-              <option value="amana">AMANA</option>
-            </select>
-            <p>{t.paymentChosen}: {depositMethod.toUpperCase()}</p>
-            <h3>{t.chooseReceipt}</h3>
+          {depositStep === 1 && (
+            <div className="stat-card">
+              <h3>
+                {language === "fr" ? "Choisissez le moyen de paiement" :
+                 language === "ar" ? "اختر طريقة الدفع" :
+                 "Zaɓi hanyar biyan kuɗi"}
+              </h3>
 
-<input
-  type="file"
-  accept="image/jpeg,image/png,application/pdf"
-  onChange={(e) => {
-    setDepositReceipt(e.target.files?.[0] || null);
-    setMessage("");
-  }}
-/>
+              <select
+                value={depositMethod}
+                onChange={(e) => setDepositMethod(e.target.value)}
+              >
+                <option value="nita">NITA</option>
+                <option value="amana">AMANA</option>
+              </select>
 
-{depositReceipt && (
-  <p>{t.fileChosen}: {depositReceipt.name}</p>
-)}<p>{t.amountEntered}: {depositAmount || "0"} FCFA</p>
-          <button
-  type="button"
-  onClick={requestDeposit}
-  disabled={loading}
->
-  {loading ? "..." : t.continue}
-</button>
+              <button type="button" onClick={() => {
+                setMessage("");
+                setDepositStep(2);
+              }}>
+                {language === "fr" ? "Suivant" :
+                 language === "ar" ? "التالي" : "Gaba"}
+              </button>
+            </div>
+          )}
 
-</div>
+          {depositStep === 2 && (
+            <div className="stat-card">
+              <button type="button" className="back-button"
+                onClick={() => setDepositStep(1)}>
+                ← {language === "fr" ? "Retour" :
+                   language === "ar" ? "رجوع" : "Komawa"}
+              </button>
 
+              <h3>
+                {language === "fr" ? "Informations du bénéficiaire" :
+                 language === "ar" ? "معلومات المستفيد" :
+                 "Bayanan mai karɓar kuɗi"}
+              </h3>
 
+              <p>
+                {language === "fr" ? "Moyen de paiement :" :
+                 language === "ar" ? "طريقة الدفع :" :
+                 "Hanyar biya :"} <strong>{depositMethod.toUpperCase()}</strong>
+              </p>
+
+              <p>
+                {language === "fr" ? "Numéro de compte :" :
+                 language === "ar" ? "رقم الحساب :" :
+                 "Lambar asusu :"}
+              </p>
+              <h2>86707473</h2>
+
+              <p>
+                {language === "fr" ? "Nom du bénéficiaire :" :
+                 language === "ar" ? "اسم المستفيد :" :
+                 "Sunan mai karɓa :"}
+              </p>
+              <h3>Abdou Salam Moudi</h3>
+
+              <h3>{t.depositAmount}</h3>
+              <input
+                type="number"
+                min="1000"
+                max="1000000"
+                value={depositAmount}
+                onChange={(e) => setDepositAmount(e.target.value)}
+                placeholder={`${t.example}: 2000`}
+              />
+
+              <button type="button" onClick={() => {
+                const value = Number(depositAmount);
+                if (!Number.isSafeInteger(value) || value < 1000 || value > 1000000) {
+                  setMessage("Dole kuɗin dépôt ya kasance daga 1,000 zuwa 1,000,000 FCFA.");
+                  return;
+                }
+                setMessage("");
+                setDepositStep(3);
+              }}>
+                {language === "fr" ? "Suivant" :
+                 language === "ar" ? "التالي" : "Gaba"}
+              </button>
+            </div>
+          )}
+
+          {depositStep === 3 && (
+            <div className="stat-card">
+              <button type="button" className="back-button"
+                onClick={() => {
+                  setMessage("");
+                  setDepositStep(2);
+                }}>
+                ← {language === "fr" ? "Retour" :
+                   language === "ar" ? "رجوع" : "Komawa"}
+              </button>
+
+              <p>
+                {language === "fr" ? "Montant :" :
+                 language === "ar" ? "المبلغ :" :
+                 "Adadin kuɗi :"} <strong>{depositAmount} FCFA</strong>
+              </p>
+
+              <h3>{t.chooseReceipt}</h3>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,application/pdf"
+                onChange={(e) => {
+                  setDepositReceipt(e.target.files?.[0] || null);
+                  setMessage("");
+                }}
+              />
+
+              {depositReceipt && (
+                <p>{t.fileChosen}: {depositReceipt.name}</p>
+              )}
+
+              <button
+                type="button"
+                onClick={requestDeposit}
+                disabled={loading}
+              >
+                {loading ? "..." : t.continue}
+              </button>
+            </div>
+          )}
         </section>
       )}
 
