@@ -271,7 +271,8 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       unknownStatus: "Statut de demande inconnu.",
       communityIntro: "Rejoignez la communauté APP INVESTISSEMENT.",
       whatsappInfo: "Le lien du groupe WhatsApp sera ajouté après la finalisation de l'application.",
-      telegramInfo: "Le lien du groupe Telegram sera ajouté après la finalisation de l'application.",
+      telegramInfo: "Suivez notre canal officiel pour recevoir les annonces et les actualités de l’application.",
+      telegramJoin: "Rejoindre le canal Telegram",
       comingSoon: "Lien bientôt disponible",
       adminSettingsTitle: "Paramètres de APP INVESTISSEMENT",
       investmentLimits: "Limites d'investissement",
@@ -459,7 +460,8 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       unknownStatus: 'Matsayin buƙatar bai bayyana ba.',
       communityIntro: "Kasance cikin al'ummar APP INVESTISSEMENT.",
       whatsappInfo: 'Za a saka hanyar shiga ƙungiyar WhatsApp bayan kammala manhajar.',
-      telegramInfo: 'Za a saka hanyar shiga ƙungiyar Telegram bayan kammala manhajar.',
+      telegramInfo: 'Bi Channel ɗinmu na hukuma domin samun sanarwa da sabbin bayanai.',
+      telegramJoin: 'Shiga Channel na Telegram',
       comingSoon: 'Za a samu nan ba da jimawa ba',
       adminSettingsTitle: 'Saitunan APP INVESTISSEMENT',
       investmentLimits: 'Iyakar adadin zuba jari',
@@ -647,7 +649,8 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       unknownStatus: "حالة الطلب غير معروفة.",
       communityIntro: "انضم إلى مجتمع APP INVESTISSEMENT.",
       whatsappInfo: "ستتم إضافة رابط مجموعة واتساب بعد الانتهاء من التطبيق.",
-      telegramInfo: "ستتم إضافة رابط مجموعة تيليجرام بعد الانتهاء من التطبيق.",
+      telegramInfo: "تابع قناتنا الرسمية لاستلام الإعلانات وآخر أخبار التطبيق.",
+      telegramJoin: "انضم إلى قناة تيليجرام",
       comingSoon: "الرابط متاح قريباً",
       adminSettingsTitle: "إعدادات APP INVESTISSEMENT",
       investmentLimits: "حدود الاستثمار",
@@ -2231,9 +2234,16 @@ const [depositReceipt, setDepositReceipt] = useState(null);
           </div>
 
           <div className="community-card telegram-card">
-            <h3>Telegram Group</h3>
+            <h3>Telegram Channel</h3>
             <p>{t.telegramInfo}</p>
-            <button type="button" disabled>{t.comingSoon}</button>
+            <a
+              className="community-link"
+              href="https://t.me/appinvestissementniger"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t.telegramJoin}
+            </a>
           </div>
         </section>
       )}
