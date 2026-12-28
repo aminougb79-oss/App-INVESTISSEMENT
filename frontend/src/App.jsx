@@ -18,6 +18,10 @@ function App() {
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [showRegister, setShowRegister] = useState(false);
+  const [registrationSuccess, setRegistrationSuccess] = useState(() =>
+    window.location.pathname === "/inscription-reussie" &&
+    sessionStorage.getItem("registration_success") === "yes"
+  );
   const [fullname, setFullname] = useState("");
   const [registerPhone, setRegisterPhone] = useState("");
   const [registerPassword, setRegisterPassword] = useState("");
@@ -901,6 +905,13 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       setMessage(
         `${result.message} ${t.yourReferralCode}: ${result.referralCode || ""}`
       );
+      sessionStorage.setItem("registration_success", "yes");
+      window.history.pushState(
+        { registrationSuccess: true },
+        "",
+        "/inscription-reussie"
+      );
+      setRegistrationSuccess(true);
     } catch (error) {
       setMessage(error.message || "Erreur de connexion au serveur.");
     } finally {
@@ -1556,6 +1567,33 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     setLoginMode("user");
     setMessage("");
     window.history.replaceState({}, "", "/");
+  }
+
+  if (registrationSuccess) {
+    return (
+      <div className="app">
+        <header>
+          <div className="brand-header">
+            <img src="/logo.svg" alt="APP INVESTISSEMENT Logo" />
+          </div>
+        </header>
+        <main>
+          <section className="page-card">
+            <h2>Inscription réussie !</h2>
+            <p>Votre compte a été créé avec succès.</p>
+            <p>Vous pouvez maintenant vous connecter à APP INVESTISSEMENT.</p>
+            <button onClick={() => {
+              setRegistrationSuccess(false);
+              sessionStorage.removeItem("registration_success");
+              window.history.replaceState({}, "", "/");
+            }}>
+              Retour à l'accueil
+            </button>
+          </section>
+        </main>
+        <footer>© 2026 APP INVESTISSEMENT</footer>
+      </div>
+    );
   }
 
   return (
