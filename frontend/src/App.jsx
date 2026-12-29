@@ -1810,19 +1810,10 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
   <div className="community-card invite-card">
     <h3>
-      {language === "fr" ? "Inviter des amis" :
-       language === "ar" ? "دعوة الأصدقاء" : "Inviter des amis"}
+      <button type="button" onClick={copyReferralLink}>
+        {language === "ar" ? "دعوة الأصدقاء" : "Inviter des amis"}
+      </button>
     </h3>
-
-    <p>
-      {language === "fr" ? "Partagez votre lien personnel avec vos amis." :
-       language === "ar" ? "شارك رابط دعوتك الشخصي مع أصدقائك." :
-       "Partagez votre lien personnel avec vos amis."}
-    </p>
-
-    <p>
-      {t.yourReferralCode}: <strong>{user?.referralCode || "—"}</strong>
-    </p>
 
     <div className="stat-card">
       <h3>
@@ -1832,16 +1823,6 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       </h3>
       <strong>{referralCount}</strong>
     </div>
-
-    <button type="button" onClick={copyReferralLink}>
-      {language === "fr" ? "Copier le lien" :
-       language === "ar" ? "نسخ الرابط" : "Copier le lien"}
-    </button>
-
-    <button type="button" onClick={shareReferral}>
-      {language === "fr" ? "Partager le lien" :
-       language === "ar" ? "مشاركة الرابط" : "Partager le lien"}
-    </button>
   </div>
 
 </section>
