@@ -12,6 +12,8 @@ async function startDatabase() {
         ? new SQL.Database(fs.readFileSync(databaseFile))
         : new SQL.Database();
 
+    db.run("PRAGMA foreign_keys = ON");
+
     db.run(`
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -141,7 +143,9 @@ async function startDatabase() {
 
     const extraWithdrawalColumns = [
         ["withdrawal_type", "TEXT DEFAULT 'general'"],
-        ["investment_id", "INTEGER"]
+        ["investment_id", "INTEGER"],
+        ["wallet_debited_at", "TEXT"],
+        ["wallet_refunded_at", "TEXT"]
     ];
 
     const existingWithdrawalColumns = db.exec(
@@ -266,10 +270,9 @@ async function startDatabase() {
     }
 
 
-    fs.writeFileSync(
-        databaseFile,
-        Buffer.from(db.export())
-    );
+    const temporaryFile = databaseFile + ".tmp";
+    fs.writeFileSync(temporaryFile, Buffer.from(db.export()));
+    fs.renameSync(temporaryFile, databaseFile);
 
     console.log("Database connected successfully!");
 

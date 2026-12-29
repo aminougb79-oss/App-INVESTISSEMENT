@@ -947,7 +947,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
   async function loadInvestments(userId) {
     try {
-      const response = await fetch(`${API}/investments/${userId}`);
+      const response = await fetch(`${API}/investments/${userId}`, { headers: { Authorization: localStorage.getItem("invest_token") || "" } });
       const result = await response.json();
 
       if (!response.ok) {
@@ -964,7 +964,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
   async function loadWithdrawals(userId) {
     try {
-      const response = await fetch(`${API}/withdrawals/${userId}`);
+      const response = await fetch(`${API}/withdrawals/${userId}`, { headers: { Authorization: localStorage.getItem("invest_token") || "" } });
       const result = await response.json();
 
       if (!response.ok) {
@@ -979,7 +979,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
 
   async function loadWithdrawalEligibility(userId) {
     try {
-      const response = await fetch(`${API}/withdrawal-eligibility/${userId}`);
+      const response = await fetch(`${API}/withdrawal-eligibility/${userId}`, { headers: { Authorization: localStorage.getItem("invest_token") || "" } });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "Impossible de charger les conditions de retrait.");
       setWithdrawalEligibility(result);
@@ -1193,7 +1193,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     try {
       const response = await fetch(`${API}/profit-withdrawals`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: localStorage.getItem("invest_token") || "" },
         body: JSON.stringify({
           userId: user.id,
           method: withdrawMethod,
@@ -1224,7 +1224,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     try {
       const response = await fetch(`${API}/principal-withdrawals`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: localStorage.getItem("invest_token") || "" },
         body: JSON.stringify({
           userId: user.id,
           method: withdrawMethod,
@@ -1271,7 +1271,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     try {
       const response = await fetch(`${API}/withdrawals`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: localStorage.getItem("invest_token") || "" },
         body: JSON.stringify({
           userId: user.id,
           amount: value,
@@ -1303,14 +1303,29 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     return t.pending;
   }
 
-  function logout() {
-    localStorage.removeItem("invest_user");
-    localStorage.removeItem("invest_token");
-    setUser(null);
-    setInvestments([]);
-    setWithdrawals([]);
-    setPassword("");
-    setMessage("");
+  async function logout() {
+    const token = localStorage.getItem("invest_token");
+
+    try {
+      if (token) {
+        await fetch(`${API}/logout`, {
+          method: "POST",
+          headers: {
+            Authorization: token
+          }
+        });
+      }
+    } catch (error) {
+      console.error("Erreur lors de la déconnexion:", error);
+    } finally {
+      localStorage.removeItem("invest_user");
+      localStorage.removeItem("invest_token");
+      setUser(null);
+      setInvestments([]);
+      setWithdrawals([]);
+      setPassword("");
+      setMessage("");
+    }
   }
 
   async function adminLogin(e) {
@@ -1559,17 +1574,33 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     }
   }
 
-  function adminLogout() {
-    setAdminToken("");
-    setAdminOverview(null);
-    setAdminUsers([]);
-    setAdminWithdrawals([]);
-    setSelectedUser(null);
-    setSelectedHistory([]);
-    setAdminPassword("");
-    setLoginMode("user");
-    setMessage("");
-    window.history.replaceState({}, "", "/");
+  async function adminLogout() {
+    const token = adminToken;
+
+    try {
+      if (token) {
+        await fetch(`${API}/admin/logout`, {
+          method: "POST",
+          headers: {
+            Authorization: token
+          }
+        });
+      }
+    } catch (error) {
+      console.error("Erreur lors de la déconnexion Admin:", error);
+    } finally {
+      setAdminToken("");
+      setAdminOverview(null);
+      setAdminUsers([]);
+      setAdminWithdrawals([]);
+      setAdminDeposits([]);
+      setSelectedUser(null);
+      setSelectedHistory([]);
+      setAdminPassword("");
+      setLoginMode("user");
+      setMessage("");
+      window.history.replaceState({}, "", "/");
+    }
   }
 
   if (registrationSuccess) {

@@ -8,7 +8,16 @@ const fs = require("fs");
 const path = require("path");
 const startDatabase = require("./database");
 
-const app = express();// RECEIPT UPLOAD CONFIGURATION
+const app = express();
+
+// SECURITY HEADERS
+app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    next();
+});
+// RECEIPT UPLOAD CONFIGURATION
 
 const uploadDir = path.join(__dirname, "uploads", "receipts");
 
@@ -25,9 +34,7 @@ const storage = multer.diskStorage({
         const uniqueName =
             Date.now() + "-" + crypto.randomBytes(8).toString("hex");
 
-        const extension = path.extname(file.originalname).toLowerCase();
-
-        cb(null, uniqueName + extension);
+        cb(null, uniqueName);
     }
 });
 
@@ -51,31 +58,97 @@ const uploadReceipt = multer({
     }
 });
 
+function detectReceiptType(filePath) {
+    const buffer = fs.readFileSync(filePath);
+
+    if (
+        buffer.length >= 3 &&
+        buffer[0] === 0xFF &&
+        buffer[1] === 0xD8 &&
+        buffer[2] === 0xFF
+    ) {
+        return { extension: ".jpg" };
+    }
+
+    if (
+        buffer.length >= 8 &&
+        buffer.subarray(0, 8).equals(
+            Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        )
+    ) {
+        return { extension: ".png" };
+    }
+
+    if (buffer.length >= 5 && buffer.subarray(0, 5).toString() === "%PDF-") {
+        return { extension: ".pdf" };
+    }
+
+    return null;
+}
+
 app.use((req, res, next) => {
     console.log(
         "INCOMING REQUEST:",
         req.method,
-        req.url,
+        req.path,
         "ORIGIN:",
         req.headers.origin || "none"
     );
     next();
 });
 
-app.use(cors());
+const allowedOrigins = new Set([
+    "https://app-investissement-web.onrender.com",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "https://localhost",
+    "http://localhost",
+    "capacitor://localhost"
+]);
+
+app.use(cors({
+    origin: (origin, callback) => {
+        // Buƙatun native da curl ba su da Origin.
+        if (!origin || allowedOrigins.has(origin)) {
+            return callback(null, true);
+        }
+
+        return callback(new Error("Origine non autorisée par CORS."));
+    },
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    optionsSuccessStatus: 204
+}));
 app.use(express.json());
 
 
 let db;
-const adminTokens = new Set();
+const adminTokens = new Map();
 const userTokens = new Map();
+const adminLoginAttempts = new Map();
+const registrationAttempts = new Map();
+const loginAttempts = new Map();
+
+const ADMIN_MAX_ATTEMPTS = 5;
+const ADMIN_LOCK_TIME = 15 * 60 * 1000;
+const REGISTER_MAX_ATTEMPTS = 10;
+const REGISTER_WINDOW = 15 * 60 * 1000;
 
 function saveDatabase() {
     const fs = require("fs");
     const path = require("path");
     const databaseFile = path.join(__dirname, "investissement.db");
+    const temporaryFile = databaseFile + ".tmp";
 
-    fs.writeFileSync(databaseFile, Buffer.from(db.export()));
+    try {
+        fs.writeFileSync(temporaryFile, Buffer.from(db.export()));
+        fs.renameSync(temporaryFile, databaseFile);
+    } catch (error) {
+        if (fs.existsSync(temporaryFile)) {
+            fs.unlinkSync(temporaryFile);
+        }
+        throw error;
+    }
 }
 
 function getUser(userId) {
@@ -95,26 +168,41 @@ function getUser(userId) {
     return user;
 }
 
+app.post("/logout", (req, res) => {
+    const token = req.headers.authorization;
+
+    if (token) {
+        userTokens.delete(token);
+    }
+
+    return res.json({
+        message: "Déconnexion réussie."
+    });
+});
+
 function requireUser(req, res, next) {
     const token = req.headers.authorization;
-    const userId = token ? userTokens.get(token) : null;
+    const session = token ? userTokens.get(token) : null;
 
-    if (!userId) {
+    if (!session || Date.now() >= session.expiresAt) {
+        if (token) userTokens.delete(token);
         return res.status(401).json({
-            message: "Da fatan sake shiga asusunka."
+            message: "Zaman shiga ya ƙare. Ka sake shiga asusunka."
         });
     }
 
-    req.userId = userId;
+    req.userId = session.userId;
     next();
 }
 
 function requireAdmin(req, res, next) {
     const token = req.headers.authorization;
+    const expiresAt = token ? adminTokens.get(token) : null;
 
-    if (!token || !adminTokens.has(token)) {
+    if (!expiresAt || Date.now() >= expiresAt) {
+        if (token) adminTokens.delete(token);
         return res.status(401).json({
-            message: "Ba ka da izinin shiga Admin"
+            message: "Zaman Admin ya ƙare. Ka sake shiga."
         });
     }
 
@@ -133,6 +221,20 @@ app.get("/", (req, res) => {
 // ADMIN LOGIN
 app.post("/admin/login", (req, res) => {
     const { password } = req.body;
+    const clientKey = req.ip || "unknown";
+    const now = Date.now();
+
+    const attempts = adminLoginAttempts.get(clientKey);
+
+    if (attempts && attempts.lockedUntil > now) {
+        return res.status(429).json({
+            message: "An kulle kokarin shiga. Ka jira minti 15."
+        });
+    }
+
+    if (attempts && attempts.lockedUntil && attempts.lockedUntil <= now) {
+        adminLoginAttempts.delete(clientKey);
+    }
 
     if (!process.env.ADMIN_PASSWORD) {
         return res.status(500).json({
@@ -140,18 +242,70 @@ app.post("/admin/login", (req, res) => {
         });
     }
 
-    if (password !== process.env.ADMIN_PASSWORD) {
-        return res.status(401).json({
-            message: "Password Admin ba daidai ba"
+    const suppliedPasswordHash = crypto
+        .createHash("sha256")
+        .update(typeof password === "string" ? password : "")
+        .digest();
+
+    const configuredPasswordHash = crypto
+        .createHash("sha256")
+        .update(process.env.ADMIN_PASSWORD)
+        .digest();
+
+    const passwordIsValid =
+        typeof password === "string" &&
+        crypto.timingSafeEqual(
+            suppliedPasswordHash,
+            configuredPasswordHash
+        );
+
+    if (!passwordIsValid) {
+        const current = adminLoginAttempts.get(clientKey) || {
+            count: 0,
+            lockedUntil: 0
+        };
+
+        current.count += 1;
+
+        if (current.count >= ADMIN_MAX_ATTEMPTS) {
+            current.lockedUntil = now + ADMIN_LOCK_TIME;
+        }
+
+        adminLoginAttempts.set(clientKey, current);
+
+        return res.status(
+            current.lockedUntil > now ? 429 : 401
+        ).json({
+            message: current.lockedUntil > now
+                ? "An kulle kokarin shiga. Ka jira minti 15."
+                : "Password Admin ba daidai ba"
         });
     }
 
+    adminLoginAttempts.delete(clientKey);
+
     const token = crypto.randomBytes(32).toString("hex");
-    adminTokens.add(token);
+    adminTokens.set(token, Date.now() + (2 * 60 * 60 * 1000));
 
     res.json({
         message: "Connexion administrateur réussie !",
         token
+    });
+});
+
+app.post("/admin/logout", (req, res) => {
+    const token = req.headers.authorization;
+
+    if (!token || !adminTokens.has(token)) {
+        return res.status(401).json({
+            message: "Session administrateur invalide ou expirée."
+        });
+    }
+
+    adminTokens.delete(token);
+
+    return res.json({
+        message: "Déconnexion administrateur réussie."
     });
 });
 
@@ -330,15 +484,34 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
             });
         }
 
-        for (const [key, value] of Object.entries(settings)) {
-            db.run(`
-                UPDATE app_settings
-                SET setting_value = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE setting_key = ?
-            `, [updated[key], key]);
-        }
+        let transactionStarted = false;
 
-        saveDatabase();
+        try {
+            db.run("BEGIN IMMEDIATE TRANSACTION");
+            transactionStarted = true;
+
+            for (const [key, value] of Object.entries(settings)) {
+                db.run(`
+                    UPDATE app_settings
+                    SET setting_value = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE setting_key = ?
+                `, [updated[key], key]);
+
+                if (db.getRowsModified() !== 1) {
+                    throw new Error("Setting not found: " + key);
+                }
+            }
+
+            db.run("COMMIT");
+            transactionStarted = false;
+
+            saveDatabase();
+        } catch (error) {
+            if (transactionStarted) {
+                db.run("ROLLBACK");
+            }
+            throw error;
+        }
 
         res.json({
             message: "An sabunta saitunan APP INVESTISSEMENT cikin nasara",
@@ -428,6 +601,26 @@ app.get("/admin/users/:userId/investments", requireAdmin, (req, res) => {
 // REGISTER
 app.post("/register", async (req, res) => {
     try {
+        const clientKey = req.ip || "unknown";
+        const now = Date.now();
+        const attempts = registrationAttempts.get(clientKey);
+
+        if (attempts && now - attempts.startedAt < REGISTER_WINDOW &&
+            attempts.count >= REGISTER_MAX_ATTEMPTS) {
+            return res.status(429).json({
+                message: "An kai iyakar rajista. Ka sake gwadawa daga baya."
+            });
+        }
+
+        if (!attempts || now - attempts.startedAt >= REGISTER_WINDOW) {
+            registrationAttempts.set(clientKey, {
+                count: 1,
+                startedAt: now
+            });
+        } else {
+            attempts.count += 1;
+        }
+
         const { fullname, phone, password, language } = req.body;
         const referralInput = String(req.body.referralCode || "").trim().toUpperCase();
 
@@ -437,11 +630,40 @@ app.post("/register", async (req, res) => {
             });
         }
 
-        if (String(password).length < 8) {
+        if (
+            typeof fullname !== "string" ||
+            fullname.trim().length < 2 ||
+            fullname.trim().length > 80
+        ) {
             return res.status(400).json({
-                message: "Password ya zama a kalla haruffa 8"
+                message: "Sunan mai amfani ya kasance tsakanin haruffa 2 zuwa 80."
             });
         }
+
+        if (
+            typeof phone !== "string" ||
+            phone.trim().length < 6 ||
+            phone.trim().length > 20
+        ) {
+            return res.status(400).json({
+                message: "Lambar waya ba ta da inganci."
+            });
+        }
+
+        if (
+            typeof password !== "string" ||
+            password.length < 8 ||
+            password.length > 72
+        ) {
+            return res.status(400).json({
+                message: "Password ya kasance tsakanin haruffa 8 zuwa 72."
+            });
+        }
+
+        const allowedLanguages = ["ha", "fr", "ar"];
+        const selectedLanguage = allowedLanguages.includes(language)
+            ? language
+            : "fr";
 
         // Ba wa tsoffin masu amfani lambobin gayyata
         db.run(`
@@ -507,7 +729,7 @@ app.post("/register", async (req, res) => {
                 String(fullname).trim(),
                 String(phone).trim(),
                 hashedPassword,
-                language || "ha",
+                selectedLanguage,
                 newReferralCode,
                 referrerId
             ]
@@ -540,47 +762,72 @@ app.post("/register", async (req, res) => {
 // USER LOGIN
 app.post("/login", async (req, res) => {
     try {
-        const { phone, password } = req.body;
+        const phone = String(req.body?.phone || "").trim();
+        const password = req.body?.password;
 
-        if (!phone || !password) {
+        if (!phone || typeof password !== "string" || !password) {
             return res.status(400).json({
                 message: "Shigar da lambar waya da password"
+            });
+        }
+
+        const clientKey = (req.ip || "unknown") + ":" + phone;
+        const now = Date.now();
+        const windowMs = 15 * 60 * 1000;
+        const maxAttempts = 5;
+
+        let attempt = loginAttempts.get(clientKey);
+
+        if (attempt && now - attempt.startedAt >= windowMs) {
+            loginAttempts.delete(clientKey);
+            attempt = null;
+        }
+
+        if (attempt && attempt.count >= maxAttempts) {
+            return res.status(429).json({
+                message: "An dakatar da ƙoƙarin shiga na ɗan lokaci. Ka sake gwadawa bayan minti 15."
             });
         }
 
         const statement = db.prepare(
             "SELECT * FROM users WHERE phone = ?"
         );
-
         statement.bind([phone]);
 
         let userRecord = null;
-
         if (statement.step()) {
             userRecord = statement.getAsObject();
         }
-
         statement.free();
 
-        if (!userRecord) {
+        let passwordMatch = false;
+
+        if (userRecord) {
+            passwordMatch = await bcrypt.compare(
+                password,
+                userRecord.password
+            );
+        }
+
+        if (!userRecord || !passwordMatch) {
+            if (!attempt) {
+                attempt = { count: 0, startedAt: now };
+            }
+            attempt.count += 1;
+            loginAttempts.set(clientKey, attempt);
+
             return res.status(401).json({
                 message: "Numéro de téléphone ou mot de passe incorrect."
             });
         }
 
-        const passwordMatch = await bcrypt.compare(
-            password,
-            userRecord.password
-        );
-
-        if (!passwordMatch) {
-            return res.status(401).json({
-                message: "Numéro de téléphone ou mot de passe incorrect."
-            });
-        }
+        loginAttempts.delete(clientKey);
 
         const token = crypto.randomBytes(32).toString("hex");
-        userTokens.set(token, userRecord.id);
+        userTokens.set(token, {
+            userId: userRecord.id,
+            expiresAt: Date.now() + (24 * 60 * 60 * 1000)
+        });
 
         let referralCode = userRecord.referral_code;
 
@@ -615,6 +862,7 @@ app.post("/login", async (req, res) => {
 });
 
 // ADD INVESTMENT - DEMO ONLY
+
 
 function readInvestmentSetting(key, fallback) {
     const st = db.prepare(
@@ -777,9 +1025,9 @@ app.post("/investments", requireUser, (req, res) => {
 });
 
 // INVESTMENT HISTORY + WEEKLY SIMULATED PROFIT ACCRUAL
-app.get("/investments/:userId", (req, res) => {
+app.get("/investments/:userId", requireUser, (req, res) => {
     try {
-        const userId = Number(req.params.userId);
+        const userId = Number(req.userId);
 
         if (!Number.isInteger(userId) || userId <= 0 || !getUser(userId)) {
             return res.status(404).json({ message: "Utilisateur introuvable." });
@@ -870,8 +1118,8 @@ app.get("/investments/:userId", (req, res) => {
     }
 });
 
-app.get("/withdrawal-eligibility/:userId", (req, res) => {
-  const userId = Number(req.params.userId);
+app.get("/withdrawal-eligibility/:userId", requireUser, (req, res) => {
+  const userId = Number(req.userId);
 
   if (!Number.isInteger(userId) || userId <= 0) {
     return res.status(400).json({
@@ -937,9 +1185,9 @@ console.log("WITHDRAWAL ROUTE LOADED");
 // CREATE WITHDRAWAL REQUEST
 
 // REQUEST WEEKLY PROFIT WITHDRAWAL (DEMO ONLY)
-app.post("/profit-withdrawals", (req, res) => {
+app.post("/profit-withdrawals", requireUser, (req, res) => {
     try {
-        const userId = Number(req.body.userId);
+        const userId = Number(req.userId);
         const method = req.body.method;
         const accountNumber = String(req.body.accountNumber || "").trim();
 
@@ -1004,9 +1252,9 @@ app.post("/profit-withdrawals", (req, res) => {
 
 
 // REQUEST MATURED PRINCIPAL + UNCLAIMED PROFITS (DEMO ONLY)
-app.post("/principal-withdrawals", (req, res) => {
+app.post("/principal-withdrawals", requireUser, (req, res) => {
     try {
-        const userId = Number(req.body.userId);
+        const userId = Number(req.userId);
         const method = req.body.method;
         const accountNumber = String(req.body.accountNumber || "").trim();
 
@@ -1158,10 +1406,10 @@ app.post("/principal-withdrawals", (req, res) => {
     }
 });
 
-app.post("/withdrawals", (req, res) => {
+app.post("/withdrawals", requireUser, (req, res) => {
     try {
-        const { userId, amount, method, accountNumber } = req.body;
-        const id = Number(userId);
+        const { amount, method, accountNumber } = req.body;
+        const id = Number(req.userId);
         const value = Number(amount);
 
         if (!Number.isInteger(id) || id <= 0 ||
@@ -1219,41 +1467,85 @@ app.post("/withdrawals", (req, res) => {
             });
         }
 
-        const walletQuery = db.prepare(
-            "SELECT balance FROM wallets WHERE user_id = ?"
+        // Reserve wallet funds atomically when the withdrawal is requested.
+        const walletRows = db.exec(
+            "SELECT id, balance FROM wallets WHERE user_id = " + id
         );
-        walletQuery.bind([id]);
 
-        let balance = 0;
-        if (walletQuery.step()) {
-            balance = Number(walletQuery.getAsObject().balance) || 0;
+        if (!walletRows.length || !walletRows[0].values.length) {
+            return res.status(403).json({
+                message: "Portefeuille introuvable."
+            });
         }
-        walletQuery.free();
 
-        const pendingQuery = db.prepare(
-            "SELECT COALESCE(SUM(amount), 0) AS total FROM withdrawals WHERE user_id = ? AND status IN ('pending', 'approved')"
-        );
-        pendingQuery.bind([id]);
-        pendingQuery.step();
-        const pendingAmount = Number(pendingQuery.getAsObject().total) || 0;
-        pendingQuery.free();
+        const walletId = Number(walletRows[0].values[0][0]);
 
-        const availableBalance = balance - pendingAmount;
+        const legacyRows = db.exec(`
+            SELECT COALESCE(SUM(amount), 0)
+            FROM withdrawals
+            WHERE user_id = ${id}
+              AND status IN ('pending', 'approved')
+              AND withdrawal_type = 'general'
+              AND wallet_debited_at IS NULL
+        `);
 
-        if (availableBalance < value) {
+        const legacyPending = Number(legacyRows[0].values[0][0]) || 0;
+        const balance = Number(walletRows[0].values[0][1]) || 0;
+
+        if (balance - legacyPending < value) {
             return res.status(403).json({
                 message: "Solde insuffisant. Votre portefeuille ne contient pas assez de fonds disponibles."
             });
         }
 
-        db.run(`
-            INSERT INTO withdrawals
-            (user_id, amount, method, account_number)
-            VALUES (?, ?, ?, ?)
-        `, [id, value, method, accountNumber.trim()]);
+        db.run("BEGIN IMMEDIATE TRANSACTION");
 
-        const result = db.exec("SELECT last_insert_rowid() AS id");
-        saveDatabase();
+        try {
+            db.run(
+                "UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?",
+                [value, walletId, value + legacyPending]
+            );
+
+            if (db.getRowsModified() !== 1) {
+                throw new Error("Solde insuffisant ou portefeuille modifié.");
+            }
+
+            db.run(`
+                INSERT INTO withdrawals
+                (user_id, amount, method, account_number, wallet_debited_at)
+                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            `, [id, value, method, accountNumber.trim()]);
+
+            const result = db.exec("SELECT last_insert_rowid() AS id");
+            const withdrawalId = Number(result[0].values[0][0]);
+
+            db.run(`
+                INSERT INTO wallet_ledger
+                (wallet_id, user_id, entry_type, direction, amount,
+                 reference_type, reference_id, idempotency_key, description)
+                VALUES (?, ?, 'withdrawal', 'debit', ?, 'withdrawal', ?, ?, ?)
+            `, [
+                walletId,
+                id,
+                value,
+                withdrawalId,
+                `withdrawal:${withdrawalId}:debit`,
+                "Réservation pour demande de retrait"
+            ]);
+
+            db.run("COMMIT");
+            saveDatabase();
+
+            return res.status(201).json({
+                message: "Votre demande de retrait a été enregistrée et attend une vérification.",
+                withdrawalId,
+                status: "pending",
+                demoOnly: true
+            });
+        } catch (transactionError) {
+            db.run("ROLLBACK");
+            throw transactionError;
+        }
 
         return res.status(201).json({
             message: "Votre demande de retrait a été enregistrée et attend une vérification.",
@@ -1271,9 +1563,9 @@ app.post("/withdrawals", (req, res) => {
 });
 
 // USER WITHDRAWAL HISTORY
-app.get("/withdrawals/:userId", (req, res) => {
+app.get("/withdrawals/:userId", requireUser, (req, res) => {
     try {
-        const userId = Number(req.params.userId);
+        const userId = Number(req.userId);
 
         if (!Number.isInteger(userId) || userId <= 0) {
             return res.status(400).json({
@@ -1384,18 +1676,19 @@ app.patch("/admin/withdrawals/:id", requireAdmin, (req, res) => {
             });
         }
 
-        const statement = db.prepare(
-            "SELECT status, withdrawal_type FROM withdrawals WHERE id = ?"
-        );
-        statement.bind([withdrawalId]);
+        const rows = db.exec(`
+            SELECT id, user_id, amount, status, withdrawal_type,
+                   wallet_debited_at, wallet_refunded_at
+            FROM withdrawals WHERE id = ${withdrawalId}
+        `);
 
-        let withdrawal = null;
-        if (statement.step()) withdrawal = statement.getAsObject();
-        statement.free();
-
-        if (!withdrawal) {
+        if (!rows.length || !rows[0].values.length) {
             return res.status(404).json({ message: "Ba a sami bukatar cire kudin ba" });
         }
+
+        const columns = rows[0].columns;
+        const values = rows[0].values[0];
+        const withdrawal = Object.fromEntries(columns.map((key, i) => [key, values[i]]));
 
         const oldStatus = withdrawal.status;
         const allowed =
@@ -1408,89 +1701,184 @@ app.patch("/admin/withdrawals/:id", requireAdmin, (req, res) => {
             });
         }
 
-        if (status === "paid") {
-            db.run(`
-                UPDATE withdrawals
-                SET status = ?, reviewed_at = CURRENT_TIMESTAMP,
-                    paid_at = CURRENT_TIMESTAMP, payment_reference = ?
-                WHERE id = ? AND status = 'approved'
-            `, [status, payment_reference.trim(), withdrawalId]);
-        } else {
-            db.run(`
-                UPDATE withdrawals
-                SET status = ?, reviewed_at = CURRENT_TIMESTAMP
-                WHERE id = ? AND status = 'pending'
-            `, [status, withdrawalId]);
-        }
+        const isWalletWithdrawal = withdrawal.withdrawal_type === "general";
+        const amount = Number(withdrawal.amount);
+        const userId = Number(withdrawal.user_id);
 
-        if (db.getRowsModified() !== 1) {
-            return res.status(409).json({
-                message: "An riga an canza matsayin wannan bukata"
-            });
-        }
+        db.run("BEGIN IMMEDIATE TRANSACTION");
 
-        if (withdrawal.withdrawal_type === "principal") {
-            if (status === "rejected") {
-                db.run(`
-                    UPDATE investments
-                    SET principal_withdrawal_id = NULL
-                    WHERE principal_withdrawal_id = ?
-                `, [withdrawalId]);
+        try {
+            // Legacy requests are debited once when approved or paid.
+            if (isWalletWithdrawal &&
+                status !== "rejected" &&
+                !withdrawal.wallet_debited_at) {
 
-                db.run(`
-                    UPDATE investment_profit_periods
-                    SET status = 'available', withdrawal_id = NULL
-                    WHERE withdrawal_id = ? AND status = 'pending'
-                `, [withdrawalId]);
-            } else if (status === "paid") {
-                db.run(`
-                    UPDATE investments
-                    SET principal_withdrawn_at = CURRENT_TIMESTAMP,
-                        principal_withdrawal_id = NULL
-                    WHERE principal_withdrawal_id = ?
-                `, [withdrawalId]);
+                const walletRows = db.exec(
+                    "SELECT id, balance FROM wallets WHERE user_id = " + userId
+                );
+
+                if (!walletRows.length || !walletRows[0].values.length ||
+                    Number(walletRows[0].values[0][1]) < amount) {
+                    throw new Error("WALLET_INSUFFICIENT");
+                }
+
+                const walletId = Number(walletRows[0].values[0][0]);
+
+                db.run(
+                    "UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?",
+                    [amount, walletId, amount]
+                );
+
+                if (db.getRowsModified() !== 1) {
+                    throw new Error("WALLET_INSUFFICIENT");
+                }
 
                 db.run(`
-                    UPDATE investment_profit_periods
-                    SET status = 'paid', claimed_at = CURRENT_TIMESTAMP
-                    WHERE withdrawal_id = ? AND status = 'pending'
-                `, [withdrawalId]);
+                    INSERT INTO wallet_ledger
+                    (wallet_id, user_id, entry_type, direction, amount,
+                     reference_type, reference_id, idempotency_key, description)
+                    VALUES (?, ?, 'withdrawal', 'debit', ?, 'withdrawal', ?, ?, ?)
+                `, [
+                    walletId, userId, amount, withdrawalId,
+                    `withdrawal:${withdrawalId}:debit`,
+                    "Débit ancien retrait"
+                ]);
+
+                db.run(
+                    "UPDATE withdrawals SET wallet_debited_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    [withdrawalId]
+                );
             }
-        }
 
-        db.run(`
-            INSERT INTO admin_actions
+            // Refund a new wallet withdrawal once if rejected.
+            if (isWalletWithdrawal &&
+                status === "rejected" &&
+                withdrawal.wallet_debited_at &&
+                !withdrawal.wallet_refunded_at) {
+
+                const walletRows = db.exec(
+                    "SELECT id FROM wallets WHERE user_id = " + userId
+                );
+
+                if (!walletRows.length || !walletRows[0].values.length) {
+                    throw new Error("WALLET_NOT_FOUND");
+                }
+
+                const walletId = Number(walletRows[0].values[0][0]);
+
+                db.run(
+                    "UPDATE wallets SET balance = balance + ? WHERE id = ?",
+                    [amount, walletId]
+                );
+
+                if (db.getRowsModified() !== 1) {
+                    throw new Error("WALLET_NOT_FOUND");
+                }
+
+                db.run(`
+                    INSERT INTO wallet_ledger
+                    (wallet_id, user_id, entry_type, direction, amount,
+                     reference_type, reference_id, idempotency_key, description)
+                    VALUES (?, ?, 'withdrawal_refund', 'credit', ?, 'withdrawal', ?, ?, ?)
+                `, [
+                    walletId, userId, amount, withdrawalId,
+                    `withdrawal:${withdrawalId}:refund`,
+                    "Remboursement retrait refusé"
+                ]);
+
+                db.run(
+                    "UPDATE withdrawals SET wallet_refunded_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    [withdrawalId]
+                );
+            }
+
+            if (status === "paid") {
+                db.run(`
+                    UPDATE withdrawals
+                    SET status = ?, reviewed_at = CURRENT_TIMESTAMP,
+                        paid_at = CURRENT_TIMESTAMP, payment_reference = ?
+                    WHERE id = ? AND status = 'approved'
+                `, [status, payment_reference.trim(), withdrawalId]);
+            } else {
+                db.run(`
+                    UPDATE withdrawals
+                    SET status = ?, reviewed_at = CURRENT_TIMESTAMP
+                    WHERE id = ? AND status = 'pending'
+                `, [status, withdrawalId]);
+            }
+
+            if (db.getRowsModified() !== 1) {
+                throw new Error("STATUS_CHANGED");
+            }
+
+            if (withdrawal.withdrawal_type === "principal") {
+                if (status === "rejected") {
+                    db.run(
+                        "UPDATE investments SET principal_withdrawal_id = NULL WHERE principal_withdrawal_id = ?",
+                        [withdrawalId]
+                    );
+                    db.run(`
+                        UPDATE investment_profit_periods
+                        SET status = 'available', withdrawal_id = NULL
+                        WHERE withdrawal_id = ? AND status = 'pending'
+                    `, [withdrawalId]);
+                } else if (status === "paid") {
+                    db.run(`
+                        UPDATE investments
+                        SET principal_withdrawn_at = CURRENT_TIMESTAMP,
+                            principal_withdrawal_id = NULL
+                        WHERE principal_withdrawal_id = ?
+                    `, [withdrawalId]);
+                    db.run(`
+                        UPDATE investment_profit_periods
+                        SET status = 'paid', claimed_at = CURRENT_TIMESTAMP
+                        WHERE withdrawal_id = ? AND status = 'pending'
+                    `, [withdrawalId]);
+                }
+            }
+
+            db.run(`
+                INSERT INTO admin_actions
                 (entity_type, entity_id, action, actor, payment_reference)
-            VALUES (?, ?, ?, ?, ?)
-        `, [
-            "withdrawal",
-            withdrawalId,
-            status,
-            req.adminName || "admin",
-            status === "paid" ? payment_reference.trim() : null
-        ]);
+                VALUES (?, ?, ?, ?, ?)
+            `, [
+                "withdrawal", withdrawalId, status,
+                req.adminName || "admin",
+                status === "paid" ? payment_reference.trim() : null
+            ]);
 
-        saveDatabase();
+            db.run("COMMIT");
+            saveDatabase();
 
-        res.json({
-            message: status === "approved"
-                ? "An amince da bukatar cire kudi"
-                : status === "paid"
-                    ? "An adana tabbacin biyan kudi"
-                    : "An ki amincewa da bukatar cire kudi",
-            withdrawalId,
-            status,
-            demoOnly: true
-        });
+            return res.json({
+                message: status === "approved"
+                    ? "An amince da bukatar cire kudi"
+                    : status === "paid"
+                        ? "An adana tabbacin biyan kudi"
+                        : "An ki amincewa da bukatar cire kudi",
+                withdrawalId,
+                status,
+                demoOnly: true
+            });
 
+        } catch (transactionError) {
+            db.run("ROLLBACK");
+
+            if (transactionError.message === "WALLET_INSUFFICIENT") {
+                return res.status(409).json({
+                    message: "Solde insuffisant pour valider cet ancien retrait."
+                });
+            }
+
+            throw transactionError;
+        }
     } catch (error) {
         console.error("WITHDRAWAL REVIEW ERROR:", error);
-        res.status(500).json({
+        return res.status(500).json({
             message: "An samu kuskure wajen duba bukatar cire kudi"
         });
     }
 });
-
 
 // ADMIN: APPROVE OR REJECT DEPOSIT
 app.patch("/admin/deposits/:id", requireAdmin, (req, res) => {
@@ -1571,6 +1959,10 @@ app.patch("/admin/deposits/:id", requireAdmin, (req, res) => {
                     "UPDATE wallets SET balance = balance + ? WHERE id = ?",
                     [deposit.amount, wallet.id]
                 );
+
+                if (db.getRowsModified() !== 1) {
+                    throw new Error("WALLET_CREDIT_FAILED");
+                }
 
                 db.run(`
                     INSERT INTO wallet_ledger
@@ -1757,11 +2149,7 @@ app.post("/deposits", requireUser, (req, res) => {
     }
 });
 
-app.get("/test-receipt-route", (req, res) => {
-    res.json({
-        message: "RECEIPT ROUTE SERVER IS ACTIVE"
-    });
-});
+
 
 app.post("/deposits/:depositId/receipt", requireUser, (req, res) => {
     console.log("UPLOAD RECEIPT ROUTE HIT:", req.params.depositId);
@@ -1790,6 +2178,19 @@ app.post("/deposits/:depositId/receipt", requireUser, (req, res) => {
                 });
             }
 
+            const receiptType = detectReceiptType(req.file.path);
+
+            if (!receiptType) {
+                fs.unlinkSync(req.file.path);
+                return res.status(400).json({
+                    message: "Fayil ɗin ba ingantaccen JPG, PNG ko PDF ba ne."
+                });
+            }
+
+            const verifiedPath = req.file.path + receiptType.extension;
+            fs.renameSync(req.file.path, verifiedPath);
+            req.file.path = verifiedPath;
+
             const check = db.prepare(
                 "SELECT id FROM deposits WHERE id = ? AND user_id = ? AND status = 'pending'"
             );
@@ -1811,6 +2212,14 @@ app.post("/deposits/:depositId/receipt", requireUser, (req, res) => {
                 "UPDATE deposits SET receipt_path = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
                 [receiptPath, depositId, userId]
             );
+
+            if (db.getRowsModified() !== 1) {
+                if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+                return res.status(409).json({
+                    message: "Cette demande de dépôt a déjà été modifiée."
+                });
+            }
+
             saveDatabase();
 
             res.json({
