@@ -2192,6 +2192,12 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                     {item.duration_days ? <p>{t.historyDuration} : {item.duration_days} {language === "ha" ? "kwanaki" : language === "ar" ? "يومًا" : "jours"}</p> : null}
                     {item.weekly_profit_rate != null ? <p>{t.historyRate} : {item.weekly_profit_rate}%</p> : null}
                     {item.maturity_date ? <p>{t.historyMaturity} : {new Date(item.maturity_date).toLocaleDateString(language === "ha" ? "ha-NE" : language === "ar" ? "ar" : "fr-FR")}</p> : null}
+                    {item.principal_unlock_at ? (
+                      <p>
+                        {language === "ha" ? "Ranar buɗe babban jari" : language === "ar" ? "تاريخ فتح رأس المال" : "Déblocage du capital"} :
+                        {" "}{new Date(item.principal_unlock_at).toLocaleDateString(language === "ha" ? "ha-NE" : language === "ar" ? "ar" : "fr-FR")}
+                      </p>
+                    ) : null}
                     <p>{t.historyDate} : {item.created_at}</p>
                   </div>
                 ))

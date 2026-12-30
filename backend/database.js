@@ -132,7 +132,8 @@ async function startDatabase() {
         ["weekly_profit_rate", "REAL"],
         ["maturity_date", "TEXT"],
         ["principal_withdrawn_at", "TEXT"],
-        ["principal_withdrawal_id", "INTEGER"]
+        ["principal_withdrawal_id", "INTEGER"],
+        ["principal_unlock_at", "TEXT"]
     ];
 
     for (const [column, type] of investmentMigrations) {

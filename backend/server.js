@@ -875,6 +875,39 @@ function readInvestmentSetting(key, fallback) {
     return value;
 }
 
+
+// Calculate when investment principal becomes withdrawable.
+// P1: 21 days, P2: 42 days, P3: 2 calendar months.
+function calculatePrincipalUnlockAt(tier, createdAt) {
+    const raw = String(createdAt || "");
+    const created = new Date(
+        raw.includes("T") ? raw : raw.replace(" ", "T") + "Z"
+    );
+
+    if (Number.isNaN(created.getTime())) return null;
+
+    if (tier === "P1") {
+        created.setUTCDate(created.getUTCDate() + 21);
+    } else if (tier === "P2") {
+        created.setUTCDate(created.getUTCDate() + 42);
+    } else if (tier === "P3") {
+        const day = created.getUTCDate();
+        const targetMonth = created.getUTCMonth() + 2;
+        const targetYear = created.getUTCFullYear() +
+            Math.floor(targetMonth / 12);
+        const month = targetMonth % 12;
+        const lastDay = new Date(
+            Date.UTC(targetYear, month + 1, 0)
+        ).getUTCDate();
+
+        created.setUTCFullYear(targetYear, month, Math.min(day, lastDay));
+    } else {
+        return null;
+    }
+
+    return created.toISOString();
+}
+
 // CREATE INVESTMENT
 app.post("/investments", requireUser, (req, res) => {
     let transactionStarted = false;
@@ -956,6 +989,11 @@ app.post("/investments", requireUser, (req, res) => {
             now.getTime() + durationDays * 24 * 60 * 60 * 1000
         ).toISOString();
 
+        const principalUnlockAt = calculatePrincipalUnlockAt(
+            tier,
+            now.toISOString()
+        );
+
         db.run("BEGIN TRANSACTION");
         transactionStarted = true;
 
@@ -970,9 +1008,13 @@ app.post("/investments", requireUser, (req, res) => {
 
         db.run(`
             INSERT INTO investments
-            (user_id, amount, tier, duration_days, weekly_profit_rate, maturity_date)
-            VALUES (?, ?, ?, ?, ?, ?)
-        `, [userId, amount, tier, durationDays, weeklyRate, maturityDate]);
+            (user_id, amount, tier, duration_days, weekly_profit_rate,
+             maturity_date, principal_unlock_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `, [
+            userId, amount, tier, durationDays,
+            weeklyRate, maturityDate, principalUnlockAt
+        ]);
 
         const investmentResult = db.exec(
             "SELECT last_insert_rowid() AS id"
@@ -1005,6 +1047,7 @@ app.post("/investments", requireUser, (req, res) => {
             weeklyProfitRate: weeklyRate,
             expectedWeeklyProfit: Math.round(amount * weeklyRate / 100),
             maturityDate,
+            principalUnlockAt,
             walletBalance: wallet.balance - amount,
             demoOnly: true
         });
@@ -1035,7 +1078,8 @@ app.get("/investments/:userId", requireUser, (req, res) => {
 
         const st = db.prepare(`
             SELECT id, amount, created_at, tier, duration_days,
-                   weekly_profit_rate, maturity_date, principal_withdrawn_at, principal_withdrawal_id
+                   weekly_profit_rate, maturity_date, principal_withdrawn_at,
+                   principal_withdrawal_id, principal_unlock_at
             FROM investments
             WHERE user_id = ?
             ORDER BY id DESC
@@ -1045,6 +1089,15 @@ app.get("/investments/:userId", requireUser, (req, res) => {
         const investments = [];
         while (st.step()) investments.push(st.getAsObject());
         st.free();
+
+        for (const inv of investments) {
+            if (!inv.principal_unlock_at && inv.tier) {
+                inv.principal_unlock_at = calculatePrincipalUnlockAt(
+                    inv.tier,
+                    inv.created_at
+                );
+            }
+        }
 
         const weekMs = 7 * 24 * 60 * 60 * 1000;
         const now = Date.now();
@@ -1272,7 +1325,8 @@ app.post("/principal-withdrawals", requireUser, (req, res) => {
 
         const query = db.prepare(`
             SELECT id, amount, created_at, tier, weekly_profit_rate,
-                   maturity_date, principal_withdrawn_at, principal_withdrawal_id
+                   maturity_date, principal_withdrawn_at, principal_withdrawal_id,
+                   principal_unlock_at
             FROM investments
             WHERE user_id = ?
               AND tier IS NOT NULL
@@ -1286,8 +1340,15 @@ app.post("/principal-withdrawals", requireUser, (req, res) => {
         const eligible = [];
         while (query.step()) {
             const inv = query.getAsObject();
-            const maturity = new Date(inv.maturity_date);
-            if (!Number.isNaN(maturity.getTime()) && maturity <= now) {
+            const unlockAt = inv.principal_unlock_at ||
+                calculatePrincipalUnlockAt(inv.tier, inv.created_at);
+            const unlockDate = unlockAt ? new Date(unlockAt) : null;
+
+            if (
+                unlockDate &&
+                !Number.isNaN(unlockDate.getTime()) &&
+                unlockDate <= now
+            ) {
                 eligible.push(inv);
             }
         }
@@ -1295,7 +1356,7 @@ app.post("/principal-withdrawals", requireUser, (req, res) => {
 
         if (eligible.length === 0) {
             return res.status(400).json({
-                message: "Aucun investissement P1/P2/P3 n'a atteint sa date de maturité."
+                message: "Aucun investissement P1/P2/P3 n'a atteint sa date de déblocage du capital."
             });
         }
 
