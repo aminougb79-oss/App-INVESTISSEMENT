@@ -6,7 +6,8 @@ const bcrypt = require("bcryptjs");
 const crypto = require("crypto");const multer = require("multer");
 const fs = require("fs");
 const path = require("path");
-const startDatabase = require("./database");
+
+const postgres = require("./postgres");
 
 const app = express();
 
@@ -122,7 +123,6 @@ app.use(cors({
 app.use(express.json());
 
 
-let db;
 const adminTokens = new Map();
 const userTokens = new Map();
 const adminLoginAttempts = new Map();
@@ -133,40 +133,6 @@ const ADMIN_MAX_ATTEMPTS = 5;
 const ADMIN_LOCK_TIME = 15 * 60 * 1000;
 const REGISTER_MAX_ATTEMPTS = 10;
 const REGISTER_WINDOW = 15 * 60 * 1000;
-
-function saveDatabase() {
-    const fs = require("fs");
-    const path = require("path");
-    const databaseFile = path.join(__dirname, "investissement.db");
-    const temporaryFile = databaseFile + ".tmp";
-
-    try {
-        fs.writeFileSync(temporaryFile, Buffer.from(db.export()));
-        fs.renameSync(temporaryFile, databaseFile);
-    } catch (error) {
-        if (fs.existsSync(temporaryFile)) {
-            fs.unlinkSync(temporaryFile);
-        }
-        throw error;
-    }
-}
-
-function getUser(userId) {
-    const statement = db.prepare(
-        "SELECT id, fullname, phone, language FROM users WHERE id = ?"
-    );
-
-    statement.bind([userId]);
-
-    let user = null;
-
-    if (statement.step()) {
-        user = statement.getAsObject();
-    }
-
-    statement.free();
-    return user;
-}
 
 app.post("/logout", (req, res) => {
     const token = req.headers.authorization;
@@ -309,61 +275,83 @@ app.post("/admin/logout", (req, res) => {
     });
 });
 
-// ADMIN OVERVIEW
-app.get("/admin/overview", requireAdmin, (req, res) => {
-    const usersResult = db.exec(
-        "SELECT COUNT(*) AS totalUsers FROM users"
-    );
 
-    const investmentsResult = db.exec(`
-        SELECT
-            COUNT(*) AS totalInvestments,
-            COALESCE(SUM(amount), 0) AS totalCapital
-        FROM investments
-    `);
-
-    res.json({
-        totalUsers: usersResult[0].values[0][0],
-        totalInvestments: investmentsResult[0].values[0][0],
-        totalCapital: investmentsResult[0].values[0][1]
-    });
-});
-
-
-// ADMIN SETTINGS: KARANTA SAITUNAN APP
-app.get("/admin/settings", requireAdmin, (req, res) => {
-    const result = db.exec(
-        "SELECT setting_key, setting_value FROM app_settings"
-    );
-
-    const settings = {};
-
-    if (result.length > 0) {
-        for (const row of result[0].values) {
-            settings[row[0]] = row[1];
-        }
-    }
-
-    res.json({ settings });
-});
-
-// PUBLIC INVESTMENT RATES: show admin-configured rates to users
-app.get("/investment-rates", (req, res) => {
+// ADMIN OVERVIEW - POSTGRESQL
+app.get("/admin/overview", requireAdmin, async (req, res) => {
     try {
-        const result = db.exec(
-            "SELECT setting_key, setting_value FROM app_settings WHERE setting_key IN ('p1_profit_rate', 'p2_profit_rate', 'p3_profit_rate')"
+        const usersResult = await postgres.query(
+            "SELECT COUNT(*) AS total FROM users"
         );
+
+        const investmentsResult = await postgres.query(`
+            SELECT
+                COUNT(*) AS total_investments,
+                COALESCE(SUM(amount), 0) AS total_capital
+            FROM investments
+        `);
+
+        res.json({
+            totalUsers: Number(usersResult.rows[0].total),
+            totalInvestments: Number(investmentsResult.rows[0].total_investments),
+            totalCapital: Number(investmentsResult.rows[0].total_capital)
+        });
+    } catch (error) {
+        console.error("ADMIN OVERVIEW ERROR:", error);
+        res.status(500).json({
+            message: "Impossible de charger le tableau de bord."
+        });
+    }
+});
+
+// ADMIN SETTINGS GET - POSTGRESQL
+app.get("/admin/settings", requireAdmin, async (req, res) => {
+    try {
+        const result = await postgres.query(
+            "SELECT setting_key, setting_value FROM app_settings"
+        );
+
+        const settings = {};
+        for (const row of result.rows) {
+            settings[row.setting_key] = row.setting_value;
+        }
+
+        res.json({ settings });
+    } catch (error) {
+        console.error("ADMIN SETTINGS GET ERROR:", error);
+        res.status(500).json({
+            message: "Impossible de charger les paramètres."
+        });
+    }
+});
+
+// PUBLIC INVESTMENT RATES - POSTGRESQL
+app.get("/investment-rates", async (req, res) => {
+    try {
+        const result = await postgres.query(`
+            SELECT setting_key, setting_value
+            FROM app_settings
+            WHERE setting_key IN (
+                'p1_profit_rate',
+                'p2_profit_rate',
+                'p3_profit_rate'
+            )
+        `);
+
         const rates = {
             p1_profit_rate: "0",
             p2_profit_rate: "0",
             p3_profit_rate: "0"
         };
-        if (result.length > 0) {
-            for (const row of result[0].values) {
-                rates[row[0]] = row[1];
-            }
+
+        for (const row of result.rows) {
+            rates[row.setting_key] = row.setting_value;
         }
-        res.json({ rates, profitUnit: "per_completed_week", demoOnly: true });
+
+        res.json({
+            rates,
+            profitUnit: "per_completed_week",
+            demoOnly: true
+        });
     } catch (error) {
         console.error("PUBLIC INVESTMENT RATES ERROR:", error);
         res.status(500).json({
@@ -372,8 +360,8 @@ app.get("/investment-rates", (req, res) => {
     }
 });
 
-// ADMIN SETTINGS: CANZA SAITUNAN APP
-app.put("/admin/settings", requireAdmin, (req, res) => {
+// ADMIN SETTINGS PUT - POSTGRESQL
+app.put("/admin/settings", requireAdmin, async (req, res) => {
     try {
         const settings = req.body.settings;
 
@@ -388,7 +376,9 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
             "max_investment",
             "profit_rate",
             "profit_period",
-            "p1_profit_rate", "p2_profit_rate", "p3_profit_rate",
+            "p1_profit_rate",
+            "p2_profit_rate",
+            "p3_profit_rate",
             "nita_name",
             "nita_account",
             "amana_name",
@@ -405,16 +395,13 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
             }
         }
 
-        const current = db.exec(
+        const current = await postgres.query(
             "SELECT setting_key, setting_value FROM app_settings"
         );
 
         const values = {};
-
-        if (current.length > 0) {
-            for (const row of current[0].values) {
-                values[row[0]] = row[1];
-            }
+        for (const row of current.rows) {
+            values[row.setting_key] = row.setting_value;
         }
 
         const updated = { ...values };
@@ -430,6 +417,7 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
                 }
 
                 updated[key] = String(number);
+
             } else if (key === "profit_rate") {
                 const rate = Number(value);
 
@@ -440,14 +428,18 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
                 }
 
                 updated[key] = String(rate);
+
             } else if (["p1_profit_rate", "p2_profit_rate", "p3_profit_rate"].includes(key)) {
                 const rate = Number(value);
+
                 if (!Number.isFinite(rate) || rate < 0 || rate > 100) {
                     return res.status(400).json({
                         message: "Le taux hebdomadaire doit être compris entre 0 et 100."
                     });
                 }
+
                 updated[key] = String(rate);
+
             } else if (key === "profit_period") {
                 if (!["monthly", "quarterly", "annually"].includes(value)) {
                     return res.status(400).json({
@@ -456,6 +448,7 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
                 }
 
                 updated[key] = value;
+
             } else if (["nita_enabled", "amana_enabled"].includes(key)) {
                 if (!["0", "1", 0, 1].includes(value)) {
                     return res.status(400).json({
@@ -464,6 +457,7 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
                 }
 
                 updated[key] = String(value);
+
             } else {
                 if (typeof value !== "string" || value.length > 150) {
                     return res.status(400).json({
@@ -484,34 +478,20 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
             });
         }
 
-        let transactionStarted = false;
-
-        try {
-            db.run("BEGIN IMMEDIATE TRANSACTION");
-            transactionStarted = true;
-
+        await postgres.withTransaction(async (client) => {
             for (const [key, value] of Object.entries(settings)) {
-                db.run(`
+                const result = await client.query(`
                     UPDATE app_settings
-                    SET setting_value = ?, updated_at = CURRENT_TIMESTAMP
-                    WHERE setting_key = ?
+                    SET setting_value = $1,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE setting_key = $2
                 `, [updated[key], key]);
 
-                if (db.getRowsModified() !== 1) {
+                if (result.rowCount !== 1) {
                     throw new Error("Setting not found: " + key);
                 }
             }
-
-            db.run("COMMIT");
-            transactionStarted = false;
-
-            saveDatabase();
-        } catch (error) {
-            if (transactionStarted) {
-                db.run("ROLLBACK");
-            }
-            throw error;
-        }
+        });
 
         res.json({
             message: "An sabunta saitunan APP INVESTISSEMENT cikin nasara",
@@ -520,82 +500,90 @@ app.put("/admin/settings", requireAdmin, (req, res) => {
 
     } catch (error) {
         console.error("ADMIN SETTINGS ERROR:", error);
-
         res.status(500).json({
             message: "An samu kuskure wajen sabunta saituna"
         });
     }
 });
-// ADMIN USERS LIST
-app.get("/admin/users", requireAdmin, (req, res) => {
-    const result = db.exec(`
-        SELECT
-            users.id,
-            users.fullname,
-            users.phone,
-            users.language,
-            COUNT(investments.id) AS investmentCount,
-            COALESCE(SUM(investments.amount), 0) AS totalInvestment
-        FROM users
-        LEFT JOIN investments
-        ON users.id = investments.user_id
-        GROUP BY users.id
-        ORDER BY users.id DESC
-    `);
 
-    const users = [];
 
-    if (result.length > 0) {
-        const columns = result[0].columns;
+// ADMIN USERS LIST - POSTGRESQL
+app.get("/admin/users", requireAdmin, async (req, res) => {
+    try {
+        const result = await postgres.query(`
+            SELECT
+                users.id,
+                users.fullname,
+                users.phone,
+                users.language,
+                COUNT(investments.id)::int AS "investmentCount",
+                COALESCE(SUM(investments.amount), 0) AS "totalInvestment"
+            FROM users
+            LEFT JOIN investments
+                ON users.id = investments.user_id
+            GROUP BY users.id
+            ORDER BY users.id DESC
+        `);
 
-        for (const row of result[0].values) {
-            const user = {};
+        const users = result.rows.map(user => ({
+            ...user,
+            id: Number(user.id),
+            investmentCount: Number(user.investmentCount),
+            totalInvestment: Number(user.totalInvestment)
+        }));
 
-            columns.forEach((column, index) => {
-                user[column] = row[index];
-            });
-
-            users.push(user);
-        }
+        res.json({ users });
+    } catch (error) {
+        console.error("ADMIN USERS ERROR:", error);
+        res.status(500).json({
+            message: "Impossible de charger la liste des utilisateurs."
+        });
     }
-
-    res.json({ users });
 });
 
-// ADMIN USER INVESTMENT HISTORY
-app.get("/admin/users/:userId/investments", requireAdmin, (req, res) => {
-    const userId = Number(req.params.userId);
+// ADMIN USER INVESTMENT HISTORY - POSTGRESQL
+app.get("/admin/users/:userId/investments", requireAdmin, async (req, res) => {
+    try {
+        const userId = Number(req.params.userId);
 
-    if (!Number.isInteger(userId) || userId <= 0) {
-        return res.status(400).json({
-            message: "User ID bai dace ba"
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(400).json({
+                message: "User ID bai dace ba"
+            });
+        }
+
+        const userResult = await postgres.query(
+            "SELECT id FROM users WHERE id = $1",
+            [userId]
+        );
+
+        if (userResult.rowCount === 0) {
+            return res.status(404).json({
+                message: "Ba a sami wannan mai amfani ba"
+            });
+        }
+
+        const result = await postgres.query(`
+            SELECT id, amount, created_at
+            FROM investments
+            WHERE user_id = $1
+            ORDER BY id DESC
+        `, [userId]);
+
+        const investments = result.rows.map(row => ({
+            ...row,
+            id: Number(row.id),
+            amount: Number(row.amount)
+        }));
+
+        res.json({ investments });
+
+    } catch (error) {
+        console.error("ADMIN USER INVESTMENTS ERROR:", error);
+        res.status(500).json({
+            message: "Impossible de charger l'historique des investissements."
         });
     }
-
-    if (!getUser(userId)) {
-        return res.status(404).json({
-            message: "Ba a sami wannan mai amfani ba"
-        });
-    }
-
-    const statement = db.prepare(`
-        SELECT id, amount, created_at
-        FROM investments
-        WHERE user_id = ?
-        ORDER BY id DESC
-    `);
-
-    statement.bind([userId]);
-
-    const investments = [];
-
-    while (statement.step()) {
-        investments.push(statement.getAsObject());
-    }
-
-    statement.free();
-
-    res.json({ investments });
 });
 
 // REGISTER
@@ -608,7 +596,7 @@ app.post("/register", async (req, res) => {
         if (attempts && now - attempts.startedAt < REGISTER_WINDOW &&
             attempts.count >= REGISTER_MAX_ATTEMPTS) {
             return res.status(429).json({
-                message: "An kai iyakar rajista. Ka sake gwadawa daga baya."
+                message: "Vous avez atteint la limite d’inscription. Réessayez plus tard."
             });
         }
 
@@ -626,37 +614,31 @@ app.post("/register", async (req, res) => {
 
         if (!fullname || !phone || !password) {
             return res.status(400).json({
-                message: "Cika dukkan bayanan da ake bukata"
+                message: "Veuillez remplir tous les champs obligatoires."
             });
         }
 
-        if (
-            typeof fullname !== "string" ||
+        if (typeof fullname !== "string" ||
             fullname.trim().length < 2 ||
-            fullname.trim().length > 80
-        ) {
+            fullname.trim().length > 80) {
             return res.status(400).json({
-                message: "Sunan mai amfani ya kasance tsakanin haruffa 2 zuwa 80."
+                message: "Le nom doit contenir entre 2 et 80 caractères."
             });
         }
 
-        if (
-            typeof phone !== "string" ||
+        if (typeof phone !== "string" ||
             phone.trim().length < 6 ||
-            phone.trim().length > 20
-        ) {
+            phone.trim().length > 20) {
             return res.status(400).json({
-                message: "Lambar waya ba ta da inganci."
+                message: "Le numéro de téléphone est invalide."
             });
         }
 
-        if (
-            typeof password !== "string" ||
+        if (typeof password !== "string" ||
             password.length < 8 ||
-            password.length > 72
-        ) {
+            password.length > 72) {
             return res.status(400).json({
-                message: "Password ya kasance tsakanin haruffa 8 zuwa 72."
+                message: "Le mot de passe doit contenir entre 8 et 72 caractères."
             });
         }
 
@@ -665,96 +647,116 @@ app.post("/register", async (req, res) => {
             ? language
             : "fr";
 
-        // Ba wa tsoffin masu amfani lambobin gayyata
-        db.run(`
-            UPDATE users
-            SET referral_code = 'AI' || printf('%06d', id)
-            WHERE referral_code IS NULL OR referral_code = ''
-        `);
-
-        const existing = db.prepare(
-            "SELECT id FROM users WHERE phone = ?"
-        );
-        existing.bind([String(phone).trim()]);
-        const phoneExists = existing.step();
-        existing.free();
-
-        if (phoneExists) {
-            return res.status(409).json({
-                message: "Wannan lambar waya tana da asusu"
-            });
-        }
-
-        let referrerId = null;
-
-        if (referralInput) {
-            const referralLookup = db.prepare(
-                "SELECT id FROM users WHERE referral_code = ?"
-            );
-            referralLookup.bind([referralInput]);
-            const found = referralLookup.step();
-            if (found) {
-                referrerId = referralLookup.getAsObject().id;
-            }
-            referralLookup.free();
-
-            if (referrerId === null) {
-                return res.status(400).json({
-                    message: "Le code de parrainage est invalide."
-                });
-            }
-        }
-
+        const cleanPhone = phone.trim();
         const hashedPassword = await bcrypt.hash(password, 10);
 
-        let newReferralCode;
-        let codeExists = true;
-
-        while (codeExists) {
-            newReferralCode = "AI" + crypto.randomBytes(5).toString("hex").toUpperCase();
-
-            const checkCode = db.prepare(
-                "SELECT id FROM users WHERE referral_code = ?"
+        const result = await postgres.withTransaction(async (client) => {
+            const existing = await client.query(
+                "SELECT id FROM users WHERE phone = $1",
+                [cleanPhone]
             );
-            checkCode.bind([newReferralCode]);
-            codeExists = checkCode.step();
-            checkCode.free();
-        }
 
-        db.run(
-            `INSERT INTO users
-             (fullname, phone, password, language, referral_code, referred_by)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [
-                String(fullname).trim(),
-                String(phone).trim(),
-                hashedPassword,
-                selectedLanguage,
-                newReferralCode,
-                referrerId
-            ]
-        );
+            if (existing.rows.length > 0) {
+                const error = new Error("PHONE_EXISTS");
+                error.code = "PHONE_EXISTS";
+                throw error;
+            }
 
-        const newUser = db.exec("SELECT last_insert_rowid() AS id");
-        const newUserId = newUser[0].values[0][0];
+            let referrerId = null;
 
-        db.run(
-            "INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)",
-            [newUserId]
-        );
+            if (referralInput) {
+                const referralLookup = await client.query(
+                    "SELECT id FROM users WHERE UPPER(referral_code) = $1",
+                    [referralInput]
+                );
 
-        saveDatabase();
+                if (referralLookup.rows.length === 0) {
+                    const error = new Error("INVALID_REFERRAL");
+                    error.code = "INVALID_REFERRAL";
+                    throw error;
+                }
 
-        res.status(201).json({
-            message: "An bude asusu cikin nasara!",
-            referralCode: newReferralCode
+                referrerId = referralLookup.rows[0].id;
+            }
+
+            let newReferralCode;
+            let codeExists = true;
+
+            while (codeExists) {
+                newReferralCode =
+                    "AI" + crypto.randomBytes(5).toString("hex").toUpperCase();
+
+                const checkCode = await client.query(
+                    "SELECT id FROM users WHERE referral_code = $1",
+                    [newReferralCode]
+                );
+
+                codeExists = checkCode.rows.length > 0;
+            }
+
+            const insertedUser = await client.query(
+                `INSERT INTO users
+                 (fullname, phone, password, language, referral_code, referred_by)
+                 VALUES ($1, $2, $3, $4, $5, $6)
+                 RETURNING id`,
+                [
+                    fullname.trim(),
+                    cleanPhone,
+                    hashedPassword,
+                    selectedLanguage,
+                    newReferralCode,
+                    referrerId
+                ]
+            );
+
+            const newUserId = insertedUser.rows[0].id;
+
+            await client.query(
+                `INSERT INTO wallets (user_id, balance)
+                 VALUES ($1, 0)
+                 ON CONFLICT (user_id) DO NOTHING`,
+                [newUserId]
+            );
+
+            // REFERRAL_WALLET_CREATED_ON_REGISTER
+            await client.query(
+                `INSERT INTO referral_wallets (user_id, balance)
+                 VALUES ($1, 0)
+                 ON CONFLICT (user_id) DO NOTHING`,
+                [newUserId]
+            );
+
+            return { referralCode: newReferralCode };
+        });
+
+        return res.status(201).json({
+            message: "Compte créé avec succès !",
+            referralCode: result.referralCode
         });
 
     } catch (error) {
+        if (error.code === "PHONE_EXISTS") {
+            return res.status(409).json({
+                message: "Ce numéro de téléphone possède déjà un compte."
+            });
+        }
+
+        if (error.code === "INVALID_REFERRAL") {
+            return res.status(400).json({
+                message: "Le code de parrainage est invalide."
+            });
+        }
+
+        if (error.code === "23505") {
+            return res.status(409).json({
+                message: "Ce numéro ou code existe déjà. Réessayez."
+            });
+        }
+
         console.error("REGISTER ERROR:", error);
 
-        res.status(500).json({
-            message: "An samu kuskure wajen bude asusu"
+        return res.status(500).json({
+            message: "Une erreur est survenue lors de la création du compte."
         });
     }
 });
@@ -767,7 +769,7 @@ app.post("/login", async (req, res) => {
 
         if (!phone || typeof password !== "string" || !password) {
             return res.status(400).json({
-                message: "Shigar da lambar waya da password"
+                message: "Veuillez saisir votre numéro de téléphone et votre mot de passe."
             });
         }
 
@@ -785,20 +787,18 @@ app.post("/login", async (req, res) => {
 
         if (attempt && attempt.count >= maxAttempts) {
             return res.status(429).json({
-                message: "An dakatar da ƙoƙarin shiga na ɗan lokaci. Ka sake gwadawa bayan minti 15."
+                message: "Trop de tentatives. Réessayez dans 15 minutes."
             });
         }
 
-        const statement = db.prepare(
-            "SELECT * FROM users WHERE phone = ?"
+        const result = await postgres.query(
+            `SELECT id, fullname, phone, password, language, referral_code
+             FROM users
+             WHERE phone = $1`,
+            [phone]
         );
-        statement.bind([phone]);
 
-        let userRecord = null;
-        if (statement.step()) {
-            userRecord = statement.getAsObject();
-        }
-        statement.free();
+        const userRecord = result.rows[0] || null;
 
         let passwordMatch = false;
 
@@ -813,6 +813,7 @@ app.post("/login", async (req, res) => {
             if (!attempt) {
                 attempt = { count: 0, startedAt: now };
             }
+
             attempt.count += 1;
             loginAttempts.set(clientKey, attempt);
 
@@ -824,6 +825,7 @@ app.post("/login", async (req, res) => {
         loginAttempts.delete(clientKey);
 
         const token = crypto.randomBytes(32).toString("hex");
+
         userTokens.set(token, {
             userId: userRecord.id,
             expiresAt: Date.now() + (24 * 60 * 60 * 1000)
@@ -832,15 +834,18 @@ app.post("/login", async (req, res) => {
         let referralCode = userRecord.referral_code;
 
         if (!referralCode) {
-            referralCode = "AI" + crypto.randomBytes(5).toString("hex").toUpperCase();
-            db.run(
-                "UPDATE users SET referral_code = ? WHERE id = ?",
+            referralCode =
+                "AI" + crypto.randomBytes(5).toString("hex").toUpperCase();
+
+            await postgres.query(
+                `UPDATE users
+                 SET referral_code = $1
+                 WHERE id = $2 AND (referral_code IS NULL OR referral_code = '')`,
                 [referralCode, userRecord.id]
             );
-            saveDatabase();
         }
 
-        res.json({
+        return res.json({
             token,
             message: "Connexion réussie !",
             user: {
@@ -848,15 +853,15 @@ app.post("/login", async (req, res) => {
                 fullname: userRecord.fullname,
                 phone: userRecord.phone,
                 language: userRecord.language,
-                referralCode: referralCode
+                referralCode
             }
         });
 
     } catch (error) {
         console.error("LOGIN ERROR:", error);
 
-        res.status(500).json({
-            message: "An samu kuskure wajen shiga asusu"
+        return res.status(500).json({
+            message: "Une erreur est survenue lors de la connexion."
         });
     }
 });
@@ -864,16 +869,7 @@ app.post("/login", async (req, res) => {
 // ADD INVESTMENT - DEMO ONLY
 
 
-function readInvestmentSetting(key, fallback) {
-    const st = db.prepare(
-        "SELECT setting_value FROM app_settings WHERE setting_key = ?"
-    );
-    st.bind([key]);
-    let value = fallback;
-    if (st.step()) value = st.getAsObject().setting_value;
-    st.free();
-    return value;
-}
+
 
 
 // Calculate when investment principal becomes withdrawable.
@@ -908,13 +904,16 @@ function calculatePrincipalUnlockAt(tier, createdAt) {
     return created.toISOString();
 }
 
-// CREATE INVESTMENT
-app.post("/investments", requireUser, (req, res) => {
-    let transactionStarted = false;
 
+// CREATE INVESTMENT - NEON POSTGRESQL
+app.post("/investments", requireUser, async (req, res) => {
     try {
         const userId = Number(req.userId);
         const amount = Number(req.body.amount);
+
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(400).json({ message: "Utilisateur invalide." });
+        }
 
         if (!Number.isSafeInteger(amount) || amount <= 0) {
             return res.status(400).json({
@@ -922,15 +921,31 @@ app.post("/investments", requireUser, (req, res) => {
             });
         }
 
-        const min = Number(readInvestmentSetting("min_investment", "2000"));
-        const max = Math.min(1000000,
-            Number(readInvestmentSetting("max_investment", "1000000"))
-        );
+        const getSetting = async (key, fallback) => {
+            const result = await postgres.query(
+                "SELECT setting_value FROM app_settings WHERE setting_key = $1",
+                [key]
+            );
+            return result.rows[0]?.setting_value ?? fallback;
+        };
+
+        const [minValue, maxValue] = await Promise.all([
+            getSetting("min_investment", "2000"),
+            getSetting("max_investment", "1000000")
+        ]);
+
+        const min = Number(minValue);
+        const max = Math.min(1000000, Number(maxValue));
+
+        if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) {
+            throw new Error("INVALID_INVESTMENT_SETTINGS");
+        }
 
         const allowedAmounts = new Set([
             2000, 5000, 10000, 20000, 50000, 70000, 80000, 100000,
-            100001, 150000, 200000, 250000, 300000, 350000, 400000, 500000,
-            500001, 600000, 700000, 750000, 800000, 850000, 900000, 1000000
+            100001, 150000, 200000, 250000, 300000, 350000, 400000,
+            500000, 500001, 600000, 700000, 750000, 800000, 850000,
+            900000, 1000000
         ]);
 
         if (amount < min || amount > max || !allowedAmounts.has(amount)) {
@@ -939,28 +954,9 @@ app.post("/investments", requireUser, (req, res) => {
             });
         }
 
-        const walletQuery = db.prepare(
-            "SELECT id, balance FROM wallets WHERE user_id = ?"
-        );
-        walletQuery.bind([userId]);
-
-        let wallet = null;
-        if (walletQuery.step()) wallet = walletQuery.getAsObject();
-        walletQuery.free();
-
-        if (!wallet) {
-            return res.status(404).json({
-                message: "Wallet introuvable."
-            });
-        }
-
-        if (wallet.balance < amount) {
-            return res.status(400).json({
-                message: "Kuɗin Wallet bai isa ba. Da fatan ka ƙara kuɗi kafin saka jari."
-            });
-        }
-
-        let tier, durationDays, rateKey;
+        let tier;
+        let durationDays;
+        let rateKey;
 
         if (amount <= 100000) {
             tier = "P1";
@@ -976,70 +972,96 @@ app.post("/investments", requireUser, (req, res) => {
             rateKey = "p3_profit_rate";
         }
 
-        const weeklyRate = Number(readInvestmentSetting(rateKey, "0"));
+        const weeklyRate = Number(await getSetting(rateKey, "0"));
 
         if (!Number.isFinite(weeklyRate) || weeklyRate < 0 || weeklyRate > 100) {
-            return res.status(500).json({
-                message: "Le taux de profit configuré est invalide."
-            });
+            throw new Error("INVALID_PROFIT_RATE");
         }
 
         const now = new Date();
+        const createdAt = now.toISOString();
         const maturityDate = new Date(
             now.getTime() + durationDays * 24 * 60 * 60 * 1000
         ).toISOString();
 
         const principalUnlockAt = calculatePrincipalUnlockAt(
             tier,
-            now.toISOString()
+            createdAt
         );
 
-        db.run("BEGIN TRANSACTION");
-        transactionStarted = true;
+        const result = await postgres.withTransaction(async (client) => {
+            const walletResult = await client.query(
+                "SELECT id, balance FROM wallets WHERE user_id = $1 FOR UPDATE",
+                [userId]
+            );
 
-        db.run(
-            "UPDATE wallets SET balance = balance - ? WHERE user_id = ? AND balance >= ?",
-            [amount, userId, amount]
-        );
+            const wallet = walletResult.rows[0];
 
-        if (db.getRowsModified() !== 1) {
-            throw new Error("WALLET_BALANCE_CHANGED");
-        }
+            if (!wallet) {
+                throw new Error("WALLET_NOT_FOUND");
+            }
 
-        db.run(`
-            INSERT INTO investments
-            (user_id, amount, tier, duration_days, weekly_profit_rate,
-             maturity_date, principal_unlock_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        `, [
-            userId, amount, tier, durationDays,
-            weeklyRate, maturityDate, principalUnlockAt
-        ]);
+            if (Number(wallet.balance) < amount) {
+                throw new Error("WALLET_BALANCE_CHANGED");
+            }
 
-        const investmentResult = db.exec(
-            "SELECT last_insert_rowid() AS id"
-        );
-        const investmentId = investmentResult[0].values[0][0];
+            const debitResult = await client.query(
+                `UPDATE wallets
+                 SET balance = balance - $1
+                 WHERE user_id = $2 AND balance >= $1
+                 RETURNING balance`,
+                [amount, userId]
+            );
 
-        db.run(`
-            INSERT INTO wallet_ledger
-            (wallet_id, user_id, entry_type, direction, amount,
-             reference_type, reference_id, idempotency_key, description)
-            VALUES (?, ?, 'investment', 'debit', ?, 'investment', ?, ?, ?)
-        `, [
-            wallet.id,
-            userId,
-            amount,
-            investmentId,
-            `investment:${investmentId}:debit`,
-            "Kuɗin saka jari"
-        ]);
+            if (debitResult.rowCount !== 1) {
+                throw new Error("WALLET_BALANCE_CHANGED");
+            }
 
-        db.run("COMMIT");
-        transactionStarted = false;
-        saveDatabase();
+            const investmentResult = await client.query(
+                `INSERT INTO investments
+                 (user_id, amount, created_at, tier, duration_days,
+                  weekly_profit_rate, maturity_date, principal_unlock_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 RETURNING id`,
+                [
+                    userId,
+                    amount,
+                    createdAt,
+                    tier,
+                    durationDays,
+                    weeklyRate,
+                    maturityDate,
+                    principalUnlockAt
+                ]
+            );
 
-        res.status(201).json({
+            const investmentId = investmentResult.rows[0].id;
+
+            await client.query(
+                `INSERT INTO wallet_ledger
+                 (wallet_id, user_id, entry_type, direction, amount,
+                  reference_type, reference_id, idempotency_key,
+                  description, created_at)
+                 VALUES ($1, $2, 'investment', 'debit', $3,
+                         'investment', $4, $5, $6, $7)`,
+                [
+                    wallet.id,
+                    userId,
+                    amount,
+                    investmentId,
+                    `investment:${investmentId}:debit`,
+                    "Kuɗin saka jari",
+                    createdAt
+                ]
+            );
+
+            return {
+                investmentId,
+                walletBalance: Number(debitResult.rows[0].balance)
+            };
+        });
+
+        return res.status(201).json({
             message: "Investissement enregistré avec succès.",
             amount,
             tier,
@@ -1048,189 +1070,256 @@ app.post("/investments", requireUser, (req, res) => {
             expectedWeeklyProfit: Math.round(amount * weeklyRate / 100),
             maturityDate,
             principalUnlockAt,
-            walletBalance: wallet.balance - amount,
+            walletBalance: result.walletBalance,
             demoOnly: true
         });
 
     } catch (error) {
-        if (transactionStarted) {
-            try { db.run("ROLLBACK"); } catch (_) {}
-        }
-
         console.error("CREATE INVESTMENT ERROR:", error);
 
-        res.status(error.message === "WALLET_BALANCE_CHANGED" ? 400 : 500).json({
-            message: error.message === "WALLET_BALANCE_CHANGED"
-                ? "Kuɗin Wallet bai isa ba."
-                : "Erreur lors de la création de l'investissement."
+        if (error.message === "WALLET_NOT_FOUND") {
+            return res.status(404).json({
+                message: "Wallet introuvable."
+            });
+        }
+
+        if (error.message === "WALLET_BALANCE_CHANGED") {
+            return res.status(400).json({
+                message: "Kuɗin Wallet bai isa ba."
+            });
+        }
+
+        return res.status(500).json({
+            message: "Erreur lors de la création de l'investissement."
         });
     }
 });
 
-// INVESTMENT HISTORY + WEEKLY SIMULATED PROFIT ACCRUAL
-app.get("/investments/:userId", requireUser, (req, res) => {
+
+// INVESTMENT HISTORY + WEEKLY SIMULATED PROFIT ACCRUAL - NEON
+app.get("/investments/:userId", requireUser, async (req, res) => {
     try {
         const userId = Number(req.userId);
 
-        if (!Number.isInteger(userId) || userId <= 0 || !getUser(userId)) {
-            return res.status(404).json({ message: "Utilisateur introuvable." });
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(404).json({
+                message: "Utilisateur introuvable."
+            });
         }
 
-        const st = db.prepare(`
-            SELECT id, amount, created_at, tier, duration_days,
-                   weekly_profit_rate, maturity_date, principal_withdrawn_at,
-                   principal_withdrawal_id, principal_unlock_at
-            FROM investments
-            WHERE user_id = ?
-            ORDER BY id DESC
-        `);
-        st.bind([userId]);
+        const result = await postgres.withTransaction(async (client) => {
+            const userResult = await client.query(
+                "SELECT id FROM users WHERE id = $1",
+                [userId]
+            );
 
-        const investments = [];
-        while (st.step()) investments.push(st.getAsObject());
-        st.free();
+            if (userResult.rowCount === 0) {
+                throw new Error("USER_NOT_FOUND");
+            }
 
-        for (const inv of investments) {
-            if (!inv.principal_unlock_at && inv.tier) {
-                inv.principal_unlock_at = calculatePrincipalUnlockAt(
-                    inv.tier,
-                    inv.created_at
+            const investmentResult = await client.query(
+                `SELECT id, amount, created_at, tier, duration_days,
+                        weekly_profit_rate, maturity_date,
+                        principal_withdrawn_at, principal_withdrawal_id,
+                        principal_unlock_at
+                 FROM investments
+                 WHERE user_id = $1
+                 ORDER BY id DESC`,
+                [userId]
+            );
+
+            const investments = investmentResult.rows.map(inv => ({
+                ...inv,
+                id: Number(inv.id),
+                amount: Number(inv.amount),
+                duration_days: inv.duration_days === null ? null : Number(inv.duration_days),
+                weekly_profit_rate: inv.weekly_profit_rate === null
+                    ? null : Number(inv.weekly_profit_rate)
+            }));
+
+            for (const inv of investments) {
+                if (!inv.principal_unlock_at && inv.tier) {
+                    inv.principal_unlock_at = calculatePrincipalUnlockAt(
+                        inv.tier,
+                        inv.created_at
+                    );
+                }
+            }
+
+            const weekMs = 7 * 24 * 60 * 60 * 1000;
+            const now = Date.now();
+
+            for (const inv of investments) {
+                if (
+                    !inv.tier ||
+                    inv.weekly_profit_rate === null ||
+                    inv.weekly_profit_rate === undefined ||
+                    inv.principal_withdrawn_at ||
+                    inv.principal_withdrawal_id
+                ) {
+                    continue;
+                }
+
+                const rawDate = String(inv.created_at || "");
+                const createdDate = new Date(
+                    rawDate.includes("T")
+                        ? rawDate
+                        : rawDate.replace(" ", "T") + "Z"
                 );
+
+                if (Number.isNaN(createdDate.getTime())) continue;
+
+                const completedWeeks = Math.floor(
+                    (now - createdDate.getTime()) / weekMs
+                );
+
+                const weeklyAmount = Math.round(
+                    Number(inv.amount) * Number(inv.weekly_profit_rate) / 100
+                );
+
+                for (let period = 1; period <= completedWeeks; period++) {
+                    await client.query(
+                        `INSERT INTO investment_profit_periods
+                         (investment_id, user_id, period_number, amount, status)
+                         VALUES ($1, $2, $3, $4, 'available')
+                         ON CONFLICT (investment_id, period_number) DO NOTHING`,
+                        [inv.id, userId, period, weeklyAmount]
+                    );
+                }
             }
-        }
 
-        const weekMs = 7 * 24 * 60 * 60 * 1000;
-        const now = Date.now();
-
-        for (const inv of investments) {
-            // Old investments without tier data remain unchanged.
-            if (!inv.tier || inv.weekly_profit_rate === null ||
-                inv.weekly_profit_rate === undefined || inv.principal_withdrawn_at || inv.principal_withdrawal_id) {
-                continue;
-            }
-
-            const rawDate = String(inv.created_at || "");
-            const createdDate = new Date(
-                rawDate.includes("T") ? rawDate : rawDate.replace(" ", "T") + "Z"
+            const profitResult = await client.query(
+                `SELECT id, investment_id, period_number, amount, status, created_at
+                 FROM investment_profit_periods
+                 WHERE user_id = $1
+                 ORDER BY id DESC`,
+                [userId]
             );
 
-            if (Number.isNaN(createdDate.getTime())) continue;
+            const profitHistory = profitResult.rows.map(item => ({
+                ...item,
+                id: Number(item.id),
+                investment_id: Number(item.investment_id),
+                period_number: Number(item.period_number),
+                amount: Number(item.amount)
+            }));
 
-            const completedWeeks = Math.floor((now - createdDate.getTime()) / weekMs);
-            const weeklyAmount = Math.round(
-                Number(inv.amount) * Number(inv.weekly_profit_rate) / 100
+            const availableProfit = profitHistory.reduce(
+                (sum, item) => sum + (
+                    item.status === "available" ? Number(item.amount) : 0
+                ),
+                0
             );
 
-            for (let period = 1; period <= completedWeeks; period++) {
-                db.run(`
-                    INSERT OR IGNORE INTO investment_profit_periods
-                    (investment_id, user_id, period_number, amount, status)
-                    VALUES (?, ?, ?, ?, 'available')
-                `, [inv.id, userId, period, weeklyAmount]);
-            }
-        }
+            const total = investments.reduce(
+                (sum, item) => sum + Number(item.amount),
+                0
+            );
 
-        const profitStatement = db.prepare(`
-            SELECT id, investment_id, period_number, amount, status, created_at
-            FROM investment_profit_periods
-            WHERE user_id = ?
-            ORDER BY id DESC
-        `);
-        profitStatement.bind([userId]);
+            return {
+                investments,
+                total,
+                availableProfit,
+                profitHistory
+            };
+        });
 
-        const profitHistory = [];
-        let availableProfit = 0;
-
-        while (profitStatement.step()) {
-            const item = profitStatement.getAsObject();
-            profitHistory.push(item);
-            if (item.status === "available") {
-                availableProfit += Number(item.amount);
-            }
-        }
-        profitStatement.free();
-
-        saveDatabase();
-
-        const total = investments.reduce(
-            (sum, item) => sum + Number(item.amount), 0
-        );
-
-        res.json({
-            investments,
-            total,
-            availableProfit,
-            profitHistory,
+        return res.json({
+            ...result,
             demoOnly: true
         });
+
     } catch (error) {
+        if (error.message === "USER_NOT_FOUND") {
+            return res.status(404).json({
+                message: "Utilisateur introuvable."
+            });
+        }
+
         console.error("INVESTMENT HISTORY ERROR:", error);
-        res.status(500).json({
+
+        return res.status(500).json({
             message: "Erreur lors du chargement de l'historique."
         });
     }
 });
 
-app.get("/withdrawal-eligibility/:userId", requireUser, (req, res) => {
-  const userId = Number(req.userId);
 
-  if (!Number.isInteger(userId) || userId <= 0) {
-    return res.status(400).json({
-      message: "ID na mai amfani ba daidai ba ne"
-    });
-  }
+app.get("/withdrawal-eligibility/:userId", requireUser, async (req, res) => {
+    try {
+        const userId = Number(req.userId);
 
-  const result = db.exec(
-    `SELECT amount, created_at
-     FROM investments
-     WHERE user_id = ?
-     ORDER BY created_at ASC`,
-    [userId]
-  );
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(400).json({
+                message: "ID na mai amfani ba daidai ba ne"
+            });
+        }
 
-  const investments = result.length
-    ? result[0].values.map(row => ({
-        amount: Number(row[0]),
-        createdAt: row[1]
-      }))
-    : [];
+        const result = await postgres.query(
+            `SELECT amount, created_at
+             FROM investments
+             WHERE user_id = $1
+             ORDER BY created_at ASC`,
+            [userId]
+        );
 
-  if (investments.length === 0) {
-    return res.json({
-      eligible: false,
-      message: "Ba ka da jarin da aka yi rajista"
-    });
-  }
+        const investments = result.rows.map(row => ({
+            amount: Number(row.amount),
+            createdAt: row.created_at
+        }));
 
-  const totalInvested = investments.reduce(
-    (sum, item) => sum + item.amount, 0
-  );
+        if (investments.length === 0) {
+            return res.json({
+                eligible: false,
+                message: "Ba ka da jarin da aka yi rajista"
+            });
+        }
 
-  let waitingDays = 3;
+        const totalInvested = investments.reduce(
+            (sum, item) => sum + item.amount,
+            0
+        );
 
-  if (totalInvested >= 100000) {
-    waitingDays = 30;
-  } else if (totalInvested >= 20000) {
-    waitingDays = 7;
-  }
+        let waitingDays = 3;
 
-  const firstDate = new Date(
-    investments[0].createdAt.replace(" ", "T") + "Z"
-  );
+        if (totalInvested >= 100000) {
+            waitingDays = 30;
+        } else if (totalInvested >= 20000) {
+            waitingDays = 7;
+        }
 
-  const eligibleDate = new Date(
-    firstDate.getTime() + waitingDays * 24 * 60 * 60 * 1000
-  );
+        const rawDate = String(investments[0].createdAt || "");
+        const firstDate = new Date(
+            rawDate.includes("T")
+                ? rawDate
+                : rawDate.replace(" ", "T") + "Z"
+        );
 
-  const now = new Date();
+        if (Number.isNaN(firstDate.getTime())) {
+            throw new Error("INVALID_INVESTMENT_DATE");
+        }
 
-  res.json({
-    totalInvested,
-    waitingDays,
-    eligibleDate: eligibleDate.toISOString(),
-    eligible: now >= eligibleDate,
-    minimumWithdrawal: 1000
-  });
+        const eligibleDate = new Date(
+            firstDate.getTime() + waitingDays * 24 * 60 * 60 * 1000
+        );
+
+        const now = new Date();
+
+        return res.json({
+            totalInvested,
+            waitingDays,
+            eligibleDate: eligibleDate.toISOString(),
+            eligible: now >= eligibleDate,
+            minimumWithdrawal: 1000
+        });
+
+    } catch (error) {
+        console.error("WITHDRAWAL ELIGIBILITY ERROR:", error);
+
+        return res.status(500).json({
+            message: "Erreur lors de la vérification du retrait."
+        });
+    }
 });
 
 console.log("WITHDRAWAL ROUTE LOADED");
@@ -1238,384 +1327,582 @@ console.log("WITHDRAWAL ROUTE LOADED");
 // CREATE WITHDRAWAL REQUEST
 
 // REQUEST WEEKLY PROFIT WITHDRAWAL (DEMO ONLY)
-app.post("/profit-withdrawals", requireUser, (req, res) => {
+
+app.post("/profit-withdrawals", requireUser, async (req, res) => {
     try {
         const userId = Number(req.userId);
         const method = req.body.method;
         const accountNumber = String(req.body.accountNumber || "").trim();
 
-        if (!Number.isInteger(userId) || userId <= 0 || !getUser(userId)) {
+        if (!Number.isInteger(userId) || userId <= 0) {
             return res.status(404).json({ message: "Utilisateur introuvable." });
         }
 
         if (!["mobile_money", "bank"].includes(method) || accountNumber.length < 5) {
-            return res.status(400).json({ message: "Informations de retrait invalides." });
-        }
-
-        const profitRows = db.exec(`
-            SELECT COALESCE(SUM(amount), 0)
-            FROM investment_profit_periods
-            WHERE user_id = ${userId} AND status = 'available'
-        `);
-
-        const amount = Number(profitRows[0].values[0][0] || 0);
-
-        if (!Number.isSafeInteger(amount) || amount <= 0) {
             return res.status(400).json({
-                message: "Aucun profit hebdomadaire disponible."
+                message: "Informations de retrait invalides."
             });
         }
 
-        db.run("BEGIN TRANSACTION");
-
-        db.run(`
-            INSERT INTO withdrawals
-            (user_id, amount, method, account_number, status, withdrawal_type)
-            VALUES (?, ?, ?, ?, 'pending', 'profit')
-        `, [userId, amount, method, accountNumber]);
-
-        const withdrawalId = db.exec(
-            "SELECT last_insert_rowid()"
-        )[0].values[0][0];
-
-        db.run(`
-            UPDATE investment_profit_periods
-            SET status = 'pending', withdrawal_id = ?
-            WHERE user_id = ? AND status = 'available'
-        `, [withdrawalId, userId]);
-
-        db.run("COMMIT");
-        saveDatabase();
-
-        res.status(201).json({
-            message: "Demande de retrait du profit enregistrée.",
-            withdrawalId,
-            amount,
-            status: "pending",
-            demoOnly: true
-        });
-    } catch (error) {
-        try { db.run("ROLLBACK"); } catch (_) {}
-        console.error("PROFIT WITHDRAWAL ERROR:", error);
-        res.status(500).json({
-            message: "Erreur lors de la demande de retrait."
-        });
-    }
-});
-
-
-// REQUEST MATURED PRINCIPAL + UNCLAIMED PROFITS (DEMO ONLY)
-app.post("/principal-withdrawals", requireUser, (req, res) => {
-    try {
-        const userId = Number(req.userId);
-        const method = req.body.method;
-        const accountNumber = String(req.body.accountNumber || "").trim();
-
-        if (!Number.isInteger(userId) || userId <= 0 || !getUser(userId)) {
-            return res.status(404).json({ message: "Utilisateur introuvable." });
-        }
-
-        if (!["mobile_money", "bank"].includes(method) || accountNumber.length < 5) {
-            return res.status(400).json({ message: "Informations de retrait invalides." });
-        }
-
-        const now = new Date();
-        const nowIso = now.toISOString();
-        const weekMs = 7 * 24 * 60 * 60 * 1000;
-
-        const query = db.prepare(`
-            SELECT id, amount, created_at, tier, weekly_profit_rate,
-                   maturity_date, principal_withdrawn_at, principal_withdrawal_id,
-                   principal_unlock_at
-            FROM investments
-            WHERE user_id = ?
-              AND tier IS NOT NULL
-              AND maturity_date IS NOT NULL
-              AND principal_withdrawn_at IS NULL
-              AND principal_withdrawal_id IS NULL
-            ORDER BY id ASC
-        `);
-        query.bind([userId]);
-
-        const eligible = [];
-        while (query.step()) {
-            const inv = query.getAsObject();
-            const unlockAt = inv.principal_unlock_at ||
-                calculatePrincipalUnlockAt(inv.tier, inv.created_at);
-            const unlockDate = unlockAt ? new Date(unlockAt) : null;
-
-            if (
-                unlockDate &&
-                !Number.isNaN(unlockDate.getTime()) &&
-                unlockDate <= now
-            ) {
-                eligible.push(inv);
-            }
-        }
-        query.free();
-
-        if (eligible.length === 0) {
-            return res.status(400).json({
-                message: "Aucun investissement P1/P2/P3 n'a atteint sa date de déblocage du capital."
-            });
-        }
-
-        db.run("BEGIN TRANSACTION");
-
-        let totalAmount = 0;
-
-        for (const inv of eligible) {
-            const createdRaw = String(inv.created_at || "");
-            const created = new Date(
-                createdRaw.includes("T") ? createdRaw : createdRaw.replace(" ", "T") + "Z"
+        const result = await postgres.withTransaction(async (client) => {
+            const user = await client.query(
+                "SELECT id FROM users WHERE id = $1",
+                [userId]
             );
 
-            if (Number.isNaN(created.getTime())) {
-                throw new Error("Date d'investissement invalide.");
+            if (user.rowCount === 0) {
+                const error = new Error("USER_NOT_FOUND");
+                throw error;
             }
 
-            const completedWeeks = Math.floor((now.getTime() - created.getTime()) / weekMs);
-            const weeklyAmount = Math.round(
-                Number(inv.amount) * Number(inv.weekly_profit_rate || 0) / 100
+            const profitRows = await client.query(
+                `SELECT id, amount
+                 FROM investment_profit_periods
+                 WHERE user_id = $1 AND status = 'available'
+                 ORDER BY id ASC
+                 FOR UPDATE`,
+                [userId]
             );
 
-            for (let period = 1; period <= completedWeeks; period++) {
-                db.run(`
-                    INSERT OR IGNORE INTO investment_profit_periods
-                    (investment_id, user_id, period_number, amount, status)
-                    VALUES (?, ?, ?, ?, 'available')
-                `, [inv.id, userId, period, weeklyAmount]);
+            const amount = profitRows.rows.reduce(
+                (sum, row) => sum + Number(row.amount),
+                0
+            );
+
+            if (!Number.isSafeInteger(amount) || amount <= 0) {
+                const error = new Error("NO_AVAILABLE_PROFIT");
+                throw error;
             }
 
-            const pending = db.exec(`
-                SELECT COUNT(*) FROM investment_profit_periods
-                WHERE investment_id = ${Number(inv.id)}
-                  AND status = 'pending'
-            `)[0].values[0][0];
+            const withdrawal = await client.query(
+                `INSERT INTO withdrawals
+                    (user_id, amount, method, account_number, status, withdrawal_type)
+                 VALUES ($1, $2, $3, $4, 'pending', 'profit')
+                 RETURNING id`,
+                [userId, amount, method, accountNumber]
+            );
 
-            if (Number(pending) > 0) {
-                throw new Error("Akwai buƙatar cire riba da ke jiran amincewar admin. Jira a kammala ta kafin cire babban jari.");
+            const withdrawalId = Number(withdrawal.rows[0].id);
+            const profitIds = profitRows.rows.map(row => row.id);
+
+            const updated = await client.query(
+                `UPDATE investment_profit_periods
+                 SET status = 'pending', withdrawal_id = $1
+                 WHERE user_id = $2
+                   AND status = 'available'
+                   AND id = ANY($3::bigint[])`,
+                [withdrawalId, userId, profitIds]
+            );
+
+            if (updated.rowCount !== profitIds.length) {
+                throw new Error("PROFIT_PERIOD_UPDATE_MISMATCH");
             }
 
-            const profits = db.exec(`
-                SELECT COALESCE(SUM(amount), 0)
-                FROM investment_profit_periods
-                WHERE investment_id = ${Number(inv.id)}
-                  AND status = 'available'
-            `)[0].values[0][0];
-
-            totalAmount += Number(inv.amount) + Number(profits);
-        }
-
-        if (!Number.isSafeInteger(totalAmount) || totalAmount <= 0) {
-            throw new Error("Montant de retrait invalide.");
-        }
-
-        db.run(`
-            INSERT INTO withdrawals
-            (user_id, amount, method, account_number, status, withdrawal_type)
-            VALUES (?, ?, ?, ?, 'pending', 'principal')
-        `, [userId, totalAmount, method, accountNumber]);
-
-        const withdrawalId = db.exec(
-            "SELECT last_insert_rowid()"
-        )[0].values[0][0];
-
-        for (const inv of eligible) {
-            db.run(`
-                INSERT INTO withdrawal_investments
-                (withdrawal_id, investment_id, user_id)
-                VALUES (?, ?, ?)
-            `, [withdrawalId, inv.id, userId]);
-
-            db.run(`
-                UPDATE investments
-                SET principal_withdrawal_id = ?
-                WHERE id = ? AND user_id = ?
-                  AND principal_withdrawn_at IS NULL
-                  AND principal_withdrawal_id IS NULL
-            `, [withdrawalId, inv.id, userId]);
-
-            if (db.getRowsModified() !== 1) {
-                throw new Error("An riga an kulle wannan jarin a wata bukata.");
-            }
-
-            db.run(`
-                UPDATE investment_profit_periods
-                SET status = 'pending', withdrawal_id = ?
-                WHERE investment_id = ? AND status = 'available'
-            `, [withdrawalId, inv.id]);
-        }
-
-        db.run("COMMIT");
-        saveDatabase();
+            return { withdrawalId, amount };
+        });
 
         return res.status(201).json({
-            message: "Demande de retrait du capital et des profits non réclamés enregistrée.",
-            withdrawalId,
-            amount: totalAmount,
-            investmentsCount: eligible.length,
+            message: "Demande de retrait du profit enregistrée.",
+            withdrawalId: result.withdrawalId,
+            amount: result.amount,
             status: "pending",
             demoOnly: true
         });
+
     } catch (error) {
-        try { db.run("ROLLBACK"); } catch (_) {}
-        console.error("PRINCIPAL WITHDRAWAL ERROR:", error);
-        return res.status(400).json({
-            message: error.message || "Erreur lors de la demande de retrait du capital."
-        });
-    }
-});
-
-app.post("/withdrawals", requireUser, (req, res) => {
-    try {
-        const { amount, method, accountNumber } = req.body;
-        const id = Number(req.userId);
-        const value = Number(amount);
-
-        if (!Number.isInteger(id) || id <= 0 ||
-            !Number.isSafeInteger(value) || value < 1000 ||
-            !["mobile_money", "bank"].includes(method) ||
-            typeof accountNumber !== "string" ||
-            accountNumber.trim().length < 5) {
-            return res.status(400).json({
-                message: "Les informations de retrait sont invalides."
-            });
-        }
-
-        if (!getUser(id)) {
+        if (error.message === "USER_NOT_FOUND") {
             return res.status(404).json({
                 message: "Utilisateur introuvable."
             });
         }
 
-        const investmentQuery = db.prepare(
-            "SELECT amount, created_at FROM investments WHERE user_id = ? ORDER BY created_at ASC"
-        );
-        investmentQuery.bind([id]);
-
-        const investments = [];
-        while (investmentQuery.step()) {
-            investments.push(investmentQuery.getAsObject());
-        }
-        investmentQuery.free();
-
-        if (investments.length === 0) {
-            return res.status(403).json({
-                message: "Aucun investissement enregistré. Retrait impossible."
+        if (error.message === "NO_AVAILABLE_PROFIT") {
+            return res.status(400).json({
+                message: "Aucun profit hebdomadaire disponible."
             });
         }
 
-        const totalInvested = investments.reduce(
-            (sum, item) => sum + Number(item.amount), 0
-        );
+        console.error("PROFIT WITHDRAWAL ERROR:", error);
 
-        let waitingDays = 3;
-        if (totalInvested >= 100000) waitingDays = 30;
-        else if (totalInvested >= 20000) waitingDays = 7;
+        return res.status(500).json({
+            message: "Erreur lors de la demande de retrait."
+        });
+    }
+});
 
-        const firstDate = new Date(
-            String(investments[0].created_at).replace(" ", "T") + "Z"
-        );
+// REQUEST MATURED PRINCIPAL + UNCLAIMED PROFITS (DEMO ONLY)
 
-        const eligibleDate = new Date(
-            firstDate.getTime() + waitingDays * 24 * 60 * 60 * 1000
-        );
+app.post("/principal-withdrawals", requireUser, async (req, res) => {
+    try {
+        const userId = Number(req.userId);
+        const method = req.body.method;
+        const accountNumber = String(req.body.accountNumber || "").trim();
 
-        if (Number.isNaN(eligibleDate.getTime()) || new Date() < eligibleDate) {
-            return res.status(403).json({
-                message: "La période d'attente n'est pas encore terminée."
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(404).json({
+                message: "Utilisateur introuvable."
             });
         }
 
-        // Reserve wallet funds atomically when the withdrawal is requested.
-        const walletRows = db.exec(
-            "SELECT id, balance FROM wallets WHERE user_id = " + id
-        );
-
-        if (!walletRows.length || !walletRows[0].values.length) {
-            return res.status(403).json({
-                message: "Portefeuille introuvable."
+        if (!["mobile_money", "bank"].includes(method) || accountNumber.length < 5) {
+            return res.status(400).json({
+                message: "Informations de retrait invalides."
             });
         }
 
-        const walletId = Number(walletRows[0].values[0][0]);
-
-        const legacyRows = db.exec(`
-            SELECT COALESCE(SUM(amount), 0)
-            FROM withdrawals
-            WHERE user_id = ${id}
-              AND status IN ('pending', 'approved')
-              AND withdrawal_type = 'general'
-              AND wallet_debited_at IS NULL
-        `);
-
-        const legacyPending = Number(legacyRows[0].values[0][0]) || 0;
-        const balance = Number(walletRows[0].values[0][1]) || 0;
-
-        if (balance - legacyPending < value) {
-            return res.status(403).json({
-                message: "Solde insuffisant. Votre portefeuille ne contient pas assez de fonds disponibles."
-            });
-        }
-
-        db.run("BEGIN IMMEDIATE TRANSACTION");
-
-        try {
-            db.run(
-                "UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?",
-                [value, walletId, value + legacyPending]
+        const result = await postgres.withTransaction(async (client) => {
+            const user = await client.query(
+                "SELECT id FROM users WHERE id = $1",
+                [userId]
             );
 
-            if (db.getRowsModified() !== 1) {
-                throw new Error("Solde insuffisant ou portefeuille modifié.");
+            if (user.rowCount === 0) {
+                throw new Error("USER_NOT_FOUND");
             }
 
-            db.run(`
-                INSERT INTO withdrawals
-                (user_id, amount, method, account_number, wallet_debited_at)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-            `, [id, value, method, accountNumber.trim()]);
+            const investmentsResult = await client.query(
+                `SELECT id, amount, created_at, tier, weekly_profit_rate,
+                        maturity_date, principal_withdrawn_at,
+                        principal_withdrawal_id, principal_unlock_at
+                 FROM investments
+                 WHERE user_id = $1
+                   AND tier IS NOT NULL
+                   AND maturity_date IS NOT NULL
+                   AND principal_withdrawn_at IS NULL
+                   AND principal_withdrawal_id IS NULL
+                 ORDER BY id ASC
+                 FOR UPDATE`,
+                [userId]
+            );
 
-            const result = db.exec("SELECT last_insert_rowid() AS id");
-            const withdrawalId = Number(result[0].values[0][0]);
+            const now = new Date();
+            const weekMs = 7 * 24 * 60 * 60 * 1000;
+            const eligible = [];
 
-            db.run(`
-                INSERT INTO wallet_ledger
-                (wallet_id, user_id, entry_type, direction, amount,
-                 reference_type, reference_id, idempotency_key, description)
-                VALUES (?, ?, 'withdrawal', 'debit', ?, 'withdrawal', ?, ?, ?)
-            `, [
-                walletId,
-                id,
-                value,
+            for (const inv of investmentsResult.rows) {
+                const unlockAt = inv.principal_unlock_at ||
+                    calculatePrincipalUnlockAt(inv.tier, inv.created_at);
+
+                const unlockDate = unlockAt ? new Date(unlockAt) : null;
+
+                if (
+                    unlockDate &&
+                    !Number.isNaN(unlockDate.getTime()) &&
+                    unlockDate <= now
+                ) {
+                    eligible.push(inv);
+                }
+            }
+
+            if (eligible.length === 0) {
+                throw new Error("NO_ELIGIBLE_INVESTMENTS");
+            }
+
+            let totalAmount = 0;
+            const eligibleDetails = [];
+
+            for (const inv of eligible) {
+                const created = inv.created_at instanceof Date
+                    ? inv.created_at
+                    : new Date(
+                        String(inv.created_at || "").includes("T")
+                            ? inv.created_at
+                            : String(inv.created_at || "").replace(" ", "T") + "Z"
+                    );
+
+                if (Number.isNaN(created.getTime())) {
+                    throw new Error("INVALID_INVESTMENT_DATE");
+                }
+
+                const completedWeeks = Math.floor(
+                    (now.getTime() - created.getTime()) / weekMs
+                );
+
+                const weeklyAmount = Math.round(
+                    Number(inv.amount) *
+                    Number(inv.weekly_profit_rate || 0) / 100
+                );
+
+                for (let period = 1; period <= completedWeeks; period++) {
+                    await client.query(
+                        `INSERT INTO investment_profit_periods
+                            (investment_id, user_id, period_number, amount, status)
+                         VALUES ($1, $2, $3, $4, 'available')
+                         ON CONFLICT (investment_id, period_number) DO NOTHING`,
+                        [inv.id, userId, period, weeklyAmount]
+                    );
+                }
+
+                const periodsResult = await client.query(
+                    `SELECT id, amount, status
+                     FROM investment_profit_periods
+                     WHERE investment_id = $1
+                       AND user_id = $2
+                       AND status IN ('available', 'pending')
+                     ORDER BY id ASC
+                     FOR UPDATE`,
+                    [inv.id, userId]
+                );
+
+                const pending = periodsResult.rows.filter(
+                    row => row.status === "pending"
+                );
+
+                if (pending.length > 0) {
+                    throw new Error("PENDING_PROFIT_WITHDRAWAL");
+                }
+
+                const availableProfit = periodsResult.rows
+                    .filter(row => row.status === "available")
+                    .reduce((sum, row) => sum + Number(row.amount), 0);
+
+                const investmentAmount = Number(inv.amount);
+
+                if (
+                    !Number.isSafeInteger(investmentAmount) ||
+                    !Number.isSafeInteger(availableProfit)
+                ) {
+                    throw new Error("INVALID_WITHDRAWAL_AMOUNT");
+                }
+
+                totalAmount += investmentAmount + availableProfit;
+
+                eligibleDetails.push({
+                    id: inv.id,
+                    profit: availableProfit
+                });
+            }
+
+            if (!Number.isSafeInteger(totalAmount) || totalAmount <= 0) {
+                throw new Error("INVALID_WITHDRAWAL_AMOUNT");
+            }
+
+            const withdrawalResult = await client.query(
+                `INSERT INTO withdrawals
+                    (user_id, amount, method, account_number, status, withdrawal_type)
+                 VALUES ($1, $2, $3, $4, 'pending', 'principal')
+                 RETURNING id`,
+                [userId, totalAmount, method, accountNumber]
+            );
+
+            const withdrawalId = withdrawalResult.rows[0].id;
+
+            for (const inv of eligibleDetails) {
+                await client.query(
+                    `INSERT INTO withdrawal_investments
+                        (withdrawal_id, investment_id, user_id)
+                     VALUES ($1, $2, $3)`,
+                    [withdrawalId, inv.id, userId]
+                );
+
+                const updatedInvestment = await client.query(
+                    `UPDATE investments
+                     SET principal_withdrawal_id = $1
+                     WHERE id = $2
+                       AND user_id = $3
+                       AND principal_withdrawn_at IS NULL
+                       AND principal_withdrawal_id IS NULL`,
+                    [withdrawalId, inv.id, userId]
+                );
+
+                if (updatedInvestment.rowCount !== 1) {
+                    throw new Error("INVESTMENT_ALREADY_LOCKED");
+                }
+
+                await client.query(
+                    `UPDATE investment_profit_periods
+                     SET status = 'pending', withdrawal_id = $1
+                     WHERE investment_id = $2
+                       AND user_id = $3
+                       AND status = 'available'`,
+                    [withdrawalId, inv.id, userId]
+                );
+            }
+
+            return {
                 withdrawalId,
-                `withdrawal:${withdrawalId}:debit`,
-                "Réservation pour demande de retrait"
-            ]);
-
-            db.run("COMMIT");
-            saveDatabase();
-
-            return res.status(201).json({
-                message: "Votre demande de retrait a été enregistrée et attend une vérification.",
-                withdrawalId,
-                status: "pending",
-                demoOnly: true
-            });
-        } catch (transactionError) {
-            db.run("ROLLBACK");
-            throw transactionError;
-        }
+                amount: totalAmount,
+                investmentsCount: eligibleDetails.length
+            };
+        });
 
         return res.status(201).json({
-            message: "Votre demande de retrait a été enregistrée et attend une vérification.",
-            withdrawalId: result[0].values[0][0],
+            message: "Demande de retrait du capital et des profits non réclamés enregistrée.",
+            withdrawalId: result.withdrawalId,
+            amount: result.amount,
+            investmentsCount: result.investmentsCount,
             status: "pending",
             demoOnly: true
         });
 
     } catch (error) {
+        if (error.message === "USER_NOT_FOUND") {
+            return res.status(404).json({
+                message: "Utilisateur introuvable."
+            });
+        }
+
+        if (error.message === "NO_ELIGIBLE_INVESTMENTS") {
+            return res.status(400).json({
+                message: "Aucun investissement P1/P2/P3 n'a atteint sa date de déblocage du capital."
+            });
+        }
+
+        if (error.message === "PENDING_PROFIT_WITHDRAWAL") {
+            return res.status(400).json({
+                message: "Une demande de retrait de profit est déjà en attente. Veuillez attendre sa validation."
+            });
+        }
+
+        if (error.message === "INVALID_INVESTMENT_DATE") {
+            return res.status(400).json({
+                message: "Date d'investissement invalide."
+            });
+        }
+
+        if (
+            error.message === "INVALID_WITHDRAWAL_AMOUNT" ||
+            error.message === "INVESTMENT_ALREADY_LOCKED"
+        ) {
+            return res.status(400).json({
+                message: "Le montant du retrait est invalide ou cet investissement est déjà engagé dans une demande."
+            });
+        }
+
+        console.error("PRINCIPAL WITHDRAWAL ERROR:", error);
+
+        return res.status(500).json({
+            message: "Erreur lors de la demande de retrait du capital."
+        });
+    }
+});
+
+
+
+app.post("/withdrawals", requireUser, async (req, res) => {
+    try {
+        const { amount, method, accountNumber } = req.body;
+        const userId = Number(req.userId);
+        const value = Number(amount);
+
+        if (
+            !Number.isInteger(userId) || userId <= 0 ||
+            !Number.isSafeInteger(value) || value < 1000 ||
+            !["mobile_money", "bank"].includes(method) ||
+            typeof accountNumber !== "string" ||
+            accountNumber.trim().length < 5
+        ) {
+            return res.status(400).json({
+                message: "Les informations de retrait sont invalides."
+            });
+        }
+
+        const result = await postgres.withTransaction(async (client) => {
+            const user = await client.query(
+                "SELECT id FROM users WHERE id = $1",
+                [userId]
+            );
+            if (user.rowCount === 0) throw new Error("USER_NOT_FOUND");
+
+            const investments = await client.query(
+                `SELECT amount, created_at FROM investments
+                 WHERE user_id = $1 ORDER BY created_at ASC`,
+                [userId]
+            );
+            if (investments.rows.length === 0) {
+                throw new Error("NO_INVESTMENTS");
+            }
+
+            const totalInvested = investments.rows.reduce(
+                (sum, item) => sum + Number(item.amount), 0
+            );
+
+            let waitingDays = 3;
+            if (totalInvested >= 100000) waitingDays = 30;
+            else if (totalInvested >= 20000) waitingDays = 7;
+
+            const firstDate = investments.rows[0].created_at instanceof Date
+                ? investments.rows[0].created_at
+                : new Date(
+                    String(investments.rows[0].created_at).includes("T")
+                        ? investments.rows[0].created_at
+                        : String(investments.rows[0].created_at).replace(" ", "T") + "Z"
+                );
+
+            const eligibleDate = new Date(
+                firstDate.getTime() + waitingDays * 86400000
+            );
+
+            if (
+                Number.isNaN(eligibleDate.getTime()) ||
+                new Date() < eligibleDate
+            ) {
+                throw new Error("WAITING_PERIOD_NOT_FINISHED");
+            }
+
+            // Lock main wallet first.
+            const mainResult = await client.query(
+                `SELECT id, balance FROM wallets
+                 WHERE user_id = $1 FOR UPDATE`,
+                [userId]
+            );
+            if (mainResult.rowCount !== 1) {
+                throw new Error("WALLET_NOT_FOUND");
+            }
+
+            // Ensure referral wallet exists, then lock it.
+            await client.query(
+                `INSERT INTO referral_wallets (user_id, balance)
+                 VALUES ($1, 0)
+                 ON CONFLICT (user_id) DO NOTHING`,
+                [userId]
+            );
+
+            const refResult = await client.query(
+                `SELECT id, balance FROM referral_wallets
+                 WHERE user_id = $1 FOR UPDATE`,
+                [userId]
+            );
+            if (refResult.rowCount !== 1) {
+                throw new Error("REFERRAL_WALLET_NOT_FOUND");
+            }
+
+            const mainId = mainResult.rows[0].id;
+            const refId = refResult.rows[0].id;
+            const mainBalance = Number(mainResult.rows[0].balance) || 0;
+            const refBalance = Number(refResult.rows[0].balance) || 0;
+
+            // Reserve funds for old pending withdrawals not yet debited.
+            const legacy = await client.query(
+                `SELECT COALESCE(SUM(amount), 0) AS total
+                 FROM withdrawals
+                 WHERE user_id = $1
+                   AND status IN ('pending', 'approved')
+                   AND withdrawal_type = 'general'
+                   AND wallet_debited_at IS NULL
+                   AND wallet_debit_amount = 0
+                   AND referral_debit_amount = 0`,
+                [userId]
+            );
+
+            const reserved = Number(legacy.rows[0].total) || 0;
+            const availableMain = Math.max(0, mainBalance - reserved);
+
+            // Main wallet first; referral wallet pays the remainder.
+            const mainDebit = Math.min(availableMain, value);
+            const referralDebit = value - mainDebit;
+
+            if (refBalance < referralDebit) {
+                throw new Error("INSUFFICIENT_BALANCE");
+            }
+
+            if (mainDebit > 0) {
+                const debit = await client.query(
+                    `UPDATE wallets SET balance = balance - $1
+                     WHERE id = $2 AND user_id = $3 AND balance >= $1
+                     RETURNING id`,
+                    [mainDebit, mainId, userId]
+                );
+                if (debit.rowCount !== 1) {
+                    throw new Error("INSUFFICIENT_BALANCE");
+                }
+            }
+
+            if (referralDebit > 0) {
+                const debit = await client.query(
+                    `UPDATE referral_wallets SET balance = balance - $1
+                     WHERE id = $2 AND user_id = $3 AND balance >= $1
+                     RETURNING id`,
+                    [referralDebit, refId, userId]
+                );
+                if (debit.rowCount !== 1) {
+                    throw new Error("INSUFFICIENT_BALANCE");
+                }
+            }
+
+            const inserted = await client.query(
+                `INSERT INTO withdrawals
+                    (user_id, amount, method, account_number,
+                     wallet_debited_at, referral_debited_at,
+                     wallet_debit_amount, referral_debit_amount)
+                 VALUES (
+                    $1, $2, $3, $4,
+                    CASE WHEN $5 > 0 THEN CURRENT_TIMESTAMP::text ELSE NULL END,
+                    CASE WHEN $6 > 0 THEN CURRENT_TIMESTAMP::text ELSE NULL END,
+                    $5, $6
+                 )
+                 RETURNING id`,
+                [userId, value, method, accountNumber.trim(),
+                 mainDebit, referralDebit]
+            );
+
+            const withdrawalId = inserted.rows[0].id;
+
+            if (mainDebit > 0) {
+                await client.query(
+                    `INSERT INTO wallet_ledger
+                     (wallet_id, user_id, entry_type, direction, amount,
+                      reference_type, reference_id, idempotency_key, description)
+                     VALUES ($1, $2, 'withdrawal', 'debit', $3,
+                             'withdrawal', $4, $5, $6)`,
+                    [mainId, userId, mainDebit, withdrawalId,
+                     `withdrawal:${withdrawalId}:debit`,
+                     "Réservation pour demande de retrait"]
+                );
+            }
+
+            if (referralDebit > 0) {
+                await client.query(
+                    `INSERT INTO referral_ledger
+                     (referral_wallet_id, user_id, entry_type, direction,
+                      amount, reference_type, reference_id,
+                      idempotency_key, description)
+                     VALUES ($1, $2, 'withdrawal', 'debit', $3,
+                             'withdrawal', $4, $5, $6)`,
+                    [refId, userId, referralDebit, withdrawalId,
+                     `unified_withdrawal:${withdrawalId}:debit`,
+                     "Réservation pour demande de retrait"]
+                );
+            }
+
+            return { withdrawalId };
+        });
+
+        return res.status(201).json({
+            message: "Votre demande de retrait a été enregistrée et attend une vérification.",
+            withdrawalId: result.withdrawalId,
+            status: "pending",
+            demoOnly: true
+        });
+
+    } catch (error) {
+        if (error.message === "USER_NOT_FOUND") {
+            return res.status(404).json({ message: "Utilisateur introuvable." });
+        }
+        if (error.message === "NO_INVESTMENTS") {
+            return res.status(403).json({
+                message: "Aucun investissement enregistré. Retrait impossible."
+            });
+        }
+        if (error.message === "WAITING_PERIOD_NOT_FINISHED") {
+            return res.status(403).json({
+                message: "La période d'attente n'est pas encore terminée."
+            });
+        }
+        if (error.message === "WALLET_NOT_FOUND") {
+            return res.status(403).json({ message: "Portefeuille introuvable." });
+        }
+        if (error.message === "REFERRAL_WALLET_NOT_FOUND") {
+            return res.status(403).json({
+                message: "Portefeuille de parrainage introuvable."
+            });
+        }
+        if (error.message === "INSUFFICIENT_BALANCE") {
+            return res.status(403).json({
+                message: "Solde insuffisant. Vos portefeuilles ne contiennent pas assez de fonds disponibles."
+            });
+        }
+
         console.error("WITHDRAWAL ERROR:", error);
         return res.status(500).json({
             message: "Une erreur est survenue lors de la demande de retrait."
@@ -1624,7 +1911,8 @@ app.post("/withdrawals", requireUser, (req, res) => {
 });
 
 // USER WITHDRAWAL HISTORY
-app.get("/withdrawals/:userId", requireUser, (req, res) => {
+
+app.get("/withdrawals/:userId", requireUser, async (req, res) => {
     try {
         const userId = Number(req.userId);
 
@@ -1634,46 +1922,52 @@ app.get("/withdrawals/:userId", requireUser, (req, res) => {
             });
         }
 
-        if (!getUser(userId)) {
+        const user = await postgres.query(
+            "SELECT id FROM users WHERE id = $1",
+            [userId]
+        );
+
+        if (user.rowCount === 0) {
             return res.status(404).json({
                 message: "Ba a sami mai amfani ba"
             });
         }
 
-        const statement = db.prepare(`
-            SELECT id, amount, method, account_number,
-                   status, created_at, reviewed_at
-            FROM withdrawals
-            WHERE user_id = ?
-            ORDER BY id DESC
-        `);
+        const result = await postgres.query(
+            `SELECT id, amount, method, account_number,
+                    status, created_at, reviewed_at
+             FROM withdrawals
+             WHERE user_id = $1
+             ORDER BY id DESC`,
+            [userId]
+        );
 
-        statement.bind([userId]);
+        const withdrawals = result.rows.map(row => ({
+            ...row,
+            id: Number(row.id),
+            amount: Number(row.amount)
+        }));
 
-        const withdrawals = [];
-
-        while (statement.step()) {
-            withdrawals.push(statement.getAsObject());
-        }
-
-        statement.free();
-
-        res.json({ withdrawals, demoOnly: true });
+        return res.json({
+            withdrawals,
+            demoOnly: true
+        });
 
     } catch (error) {
         console.error("USER WITHDRAWALS ERROR:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             message: "An samu kuskure wajen karanta bukatun cire kudi"
         });
     }
 });
 
 // ADMIN: ALL WITHDRAWAL REQUESTS
-app.get("/admin/withdrawals", requireAdmin, (req, res) => {
+
+app.get("/admin/withdrawals", requireAdmin, async (req, res) => {
     try {
-        const result = db.exec(`
-            SELECT
+        const result = await postgres.query(
+            `SELECT
                 withdrawals.id,
                 withdrawals.user_id,
                 users.fullname,
@@ -1682,259 +1976,422 @@ app.get("/admin/withdrawals", requireAdmin, (req, res) => {
                 withdrawals.method,
                 withdrawals.account_number,
                 withdrawals.status,
+                withdrawals.withdrawal_type,
                 withdrawals.created_at,
                 withdrawals.reviewed_at
-            FROM withdrawals
-            JOIN users ON users.id = withdrawals.user_id
-            ORDER BY withdrawals.id DESC
-        `);
+             FROM withdrawals
+             JOIN users ON users.id = withdrawals.user_id
+             ORDER BY withdrawals.id DESC`
+        );
 
-        const withdrawals = [];
+        const withdrawals = result.rows.map(row => ({
+            ...row,
+            id: Number(row.id),
+            user_id: Number(row.user_id),
+            amount: Number(row.amount)
+        }));
 
-        if (result.length > 0) {
-            const columns = result[0].columns;
-
-            for (const row of result[0].values) {
-                const item = {};
-
-                columns.forEach((column, index) => {
-                    item[column] = row[index];
-                });
-
-                withdrawals.push(item);
-            }
-        }
-
-        res.json({ withdrawals, demoOnly: true });
+        return res.json({
+            withdrawals,
+            demoOnly: true
+        });
 
     } catch (error) {
         console.error("ADMIN WITHDRAWALS ERROR:", error);
 
-        res.status(500).json({
+        return res.status(500).json({
             message: "An samu kuskure wajen karanta bukatun cire kudi"
         });
     }
 });
 
 // ADMIN: REVIEW WITHDRAWAL
-app.patch("/admin/withdrawals/:id", requireAdmin, (req, res) => {
+app.patch("/admin/withdrawals/:id", requireAdmin, async (req, res) => {
+    const withdrawalId = Number(req.params.id);
+    const { status, payment_reference } = req.body;
+
+    if (!Number.isInteger(withdrawalId) || withdrawalId <= 0) {
+        return res.status(400).json({ message: "Withdrawal ID bai dace ba" });
+    }
+
+    if (!["approved", "rejected", "paid"].includes(status)) {
+        return res.status(400).json({ message: "Status bai dace ba" });
+    }
+
+    if (
+        status === "paid" &&
+        (typeof payment_reference !== "string" || !payment_reference.trim())
+    ) {
+        return res.status(400).json({
+            message: "Shigar da payment reference kafin tabbatar da biya"
+        });
+    }
+
     try {
-        const withdrawalId = Number(req.params.id);
-        const { status, payment_reference } = req.body;
+        await postgres.withTransaction(async (client) => {
+            const result = await client.query(
+                `SELECT id, user_id, amount, status, withdrawal_type,
+                        wallet_debited_at, wallet_refunded_at,
+                        referral_debited_at, referral_refunded_at,
+                        wallet_debit_amount, referral_debit_amount
+                 FROM withdrawals
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [withdrawalId]
+            );
 
-        if (!Number.isInteger(withdrawalId) || withdrawalId <= 0) {
-            return res.status(400).json({ message: "Withdrawal ID bai dace ba" });
-        }
+            if (result.rows.length === 0) {
+                const error = new Error("WITHDRAWAL_NOT_FOUND");
+                error.code = "WITHDRAWAL_NOT_FOUND";
+                throw error;
+            }
 
-        if (!["approved", "rejected", "paid"].includes(status)) {
-            return res.status(400).json({ message: "Status bai dace ba" });
-        }
+            const withdrawal = result.rows[0];
+            const oldStatus = withdrawal.status;
 
-        if (status === "paid" &&
-            (typeof payment_reference !== "string" || !payment_reference.trim())) {
-            return res.status(400).json({
-                message: "Shigar da payment reference kafin tabbatar da biya"
+            const allowed =
+                (oldStatus === "pending" &&
+                    ["approved", "rejected"].includes(status)) ||
+                (oldStatus === "approved" && status === "paid") ||
+                (oldStatus === "approved" && status === "rejected" &&
+                 withdrawal.withdrawal_type === "referral");
+
+            if (!allowed) {
+                const error = new Error("STATUS_CHANGED");
+                error.code = "STATUS_CHANGED";
+                throw error;
+            }
+
+            const isWalletWithdrawal =
+                withdrawal.withdrawal_type === "general";
+
+            const amount = Number(withdrawal.amount);
+            const userId = Number(withdrawal.user_id);
+
+
+            const mainRecorded = Number(withdrawal.wallet_debit_amount || 0);
+            const referralRecorded = Number(withdrawal.referral_debit_amount || 0);
+
+            // Ancien retrait: débiter le wallet principal une seule fois.
+            // Les nouveaux retraits sont déjà débités lors de la demande.
+            if (
+                isWalletWithdrawal &&
+                status !== "rejected" &&
+                !withdrawal.wallet_debited_at &&
+                mainRecorded === 0 &&
+                referralRecorded === 0
+            ) {
+                const walletResult = await client.query(
+                    `SELECT id, balance
+                     FROM wallets
+                     WHERE user_id = $1
+                     FOR UPDATE`,
+                    [userId]
+                );
+
+                if (
+                    walletResult.rows.length === 0 ||
+                    Number(walletResult.rows[0].balance) < amount
+                ) {
+                    const error = new Error("WALLET_INSUFFICIENT");
+                    error.code = "WALLET_INSUFFICIENT";
+                    throw error;
+                }
+
+                const walletId = Number(walletResult.rows[0].id);
+
+                const debit = await client.query(
+                    `UPDATE wallets
+                     SET balance = balance - $1
+                     WHERE id = $2 AND balance >= $1
+                     RETURNING id`,
+                    [amount, walletId]
+                );
+
+                if (debit.rowCount !== 1) {
+                    const error = new Error("WALLET_INSUFFICIENT");
+                    error.code = "WALLET_INSUFFICIENT";
+                    throw error;
+                }
+
+                await client.query(
+                    `INSERT INTO wallet_ledger
+                     (wallet_id, user_id, entry_type, direction, amount,
+                      reference_type, reference_id, idempotency_key, description)
+                     VALUES ($1, $2, 'withdrawal', 'debit', $3,
+                             'withdrawal', $4, $5, $6)`,
+                    [
+                        walletId, userId, amount, withdrawalId,
+                        `withdrawal:${withdrawalId}:debit`,
+                        "Débit ancien retrait"
+                    ]
+                );
+
+                await client.query(
+                    `UPDATE withdrawals
+                     SET wallet_debited_at = CURRENT_TIMESTAMP::text,
+                         wallet_debit_amount = $2
+                     WHERE id = $1`,
+                    [withdrawalId, amount]
+                );
+            }
+
+            // Remboursement du montant réellement débité du wallet principal.
+            if (
+                isWalletWithdrawal &&
+                status === "rejected" &&
+                !withdrawal.wallet_refunded_at &&
+                (mainRecorded > 0 || withdrawal.wallet_debited_at)
+            ) {
+                const refundAmount = mainRecorded > 0 ? mainRecorded : amount;
+
+                const walletResult = await client.query(
+                    `SELECT id FROM wallets
+                     WHERE user_id = $1
+                     FOR UPDATE`,
+                    [userId]
+                );
+
+                if (walletResult.rows.length !== 1) {
+                    const error = new Error("WALLET_NOT_FOUND");
+                    error.code = "WALLET_NOT_FOUND";
+                    throw error;
+                }
+
+                const walletId = Number(walletResult.rows[0].id);
+
+                const refundLedger = await client.query(
+                    `INSERT INTO wallet_ledger
+                     (wallet_id, user_id, entry_type, direction, amount,
+                      reference_type, reference_id, idempotency_key, description)
+                     VALUES ($1, $2, 'withdrawal_refund', 'credit', $3,
+                             'withdrawal', $4, $5, $6)
+                     ON CONFLICT (idempotency_key) DO NOTHING
+                     RETURNING id`,
+                    [
+                        walletId, userId, refundAmount, withdrawalId,
+                        `withdrawal:${withdrawalId}:refund`,
+                        "Remboursement retrait refusé"
+                    ]
+                );
+
+                if (refundLedger.rowCount === 1) {
+                    await client.query(
+                        `UPDATE wallets
+                         SET balance = balance + $1
+                         WHERE id = $2`,
+                        [refundAmount, walletId]
+                    );
+                }
+
+                await client.query(
+                    `UPDATE withdrawals
+                     SET wallet_refunded_at = CURRENT_TIMESTAMP::text
+                     WHERE id = $1`,
+                    [withdrawalId]
+                );
+            }
+
+            // Remboursement du wallet de parrainage:
+            // nouveau retrait unifié ou ancien retrait referral.
+            const isUnifiedReferralRefund =
+                isWalletWithdrawal && referralRecorded > 0;
+
+            const isLegacyReferralRefund =
+                withdrawal.withdrawal_type === "referral" &&
+                Boolean(withdrawal.referral_debited_at);
+
+            if (
+                status === "rejected" &&
+                !withdrawal.referral_refunded_at &&
+                (isUnifiedReferralRefund || isLegacyReferralRefund)
+            ) {
+                const refundAmount = isUnifiedReferralRefund
+                    ? referralRecorded
+                    : amount;
+
+                const referralWalletResult = await client.query(
+                    `SELECT id FROM referral_wallets
+                     WHERE user_id = $1
+                     FOR UPDATE`,
+                    [userId]
+                );
+
+                if (referralWalletResult.rows.length !== 1) {
+                    const error = new Error("REFERRAL_WALLET_NOT_FOUND");
+                    error.code = "REFERRAL_WALLET_NOT_FOUND";
+                    throw error;
+                }
+
+                const referralWalletId =
+                    Number(referralWalletResult.rows[0].id);
+
+                const refundKey = isUnifiedReferralRefund
+                    ? `unified_withdrawal:${withdrawalId}:refund`
+                    : `referral_withdrawal:${withdrawalId}:refund`;
+
+                const refundLedger = await client.query(
+                    `INSERT INTO referral_ledger
+                     (referral_wallet_id, user_id, entry_type, direction,
+                      amount, reference_type, reference_id, idempotency_key, description)
+                     VALUES ($1, $2, 'referral_withdrawal_refund', 'credit',
+                             $3, 'withdrawal', $4, $5, $6)
+                     ON CONFLICT (idempotency_key) DO NOTHING
+                     RETURNING id`,
+                    [
+                        referralWalletId, userId, refundAmount,
+                        withdrawalId, refundKey,
+                        "Remboursement retrait de parrainage refusé"
+                    ]
+                );
+
+                if (refundLedger.rowCount === 1) {
+                    await client.query(
+                        `UPDATE referral_wallets
+                         SET balance = balance + $1
+                         WHERE id = $2`,
+                        [refundAmount, referralWalletId]
+                    );
+                }
+
+                await client.query(
+                    `UPDATE withdrawals
+                     SET referral_refunded_at = CURRENT_TIMESTAMP::text
+                     WHERE id = $1`,
+                    [withdrawalId]
+                );
+            }
+
+            let updated;
+
+            if (status === "paid") {
+                updated = await client.query(
+                    `UPDATE withdrawals
+                     SET status = $1,
+                         reviewed_at = CURRENT_TIMESTAMP::text,
+                         paid_at = CURRENT_TIMESTAMP::text,
+                         payment_reference = $2
+                     WHERE id = $3 AND status = 'approved'
+                     RETURNING id`,
+                    [status, payment_reference.trim(), withdrawalId]
+                );
+            } else {
+                updated = await client.query(
+                    `UPDATE withdrawals
+                     SET status = $1,
+                         reviewed_at = CURRENT_TIMESTAMP::text
+                     WHERE id = $2
+                       AND (
+                           status = 'pending'
+                           OR (status = 'approved' AND withdrawal_type = 'referral')
+                       )
+                     RETURNING id`,
+                    [status, withdrawalId]
+                );
+            }
+
+            if (updated.rowCount !== 1) {
+                const error = new Error("STATUS_CHANGED");
+                error.code = "STATUS_CHANGED";
+                throw error;
+            }
+
+            // Traitement du principal et des bénéfices associés.
+            if (withdrawal.withdrawal_type === "principal") {
+                if (status === "rejected") {
+                    await client.query(
+                        `UPDATE investments
+                         SET principal_withdrawal_id = NULL
+                         WHERE principal_withdrawal_id = $1`,
+                        [withdrawalId]
+                    );
+
+                    await client.query(
+                        `UPDATE investment_profit_periods
+                         SET status = 'available',
+                             withdrawal_id = NULL
+                         WHERE withdrawal_id = $1
+                           AND status = 'pending'`,
+                        [withdrawalId]
+                    );
+                } else if (status === "paid") {
+                    await client.query(
+                        `UPDATE investments
+                         SET principal_withdrawn_at = CURRENT_TIMESTAMP::text,
+                             principal_withdrawal_id = NULL
+                         WHERE principal_withdrawal_id = $1`,
+                        [withdrawalId]
+                    );
+
+                    await client.query(
+                        `UPDATE investment_profit_periods
+                         SET status = 'paid',
+                             claimed_at = CURRENT_TIMESTAMP::text
+                         WHERE withdrawal_id = $1
+                           AND status = 'pending'`,
+                        [withdrawalId]
+                    );
+                }
+            }
+
+            await client.query(
+                `INSERT INTO admin_actions
+                 (entity_type, entity_id, action, actor, payment_reference)
+                 VALUES ($1, $2, $3, $4, $5)`,
+                [
+                    "withdrawal",
+                    withdrawalId,
+                    status,
+                    req.adminName || "admin",
+                    status === "paid" ? payment_reference.trim() : null
+                ]
+            );
+        });
+
+        return res.json({
+            message: status === "approved"
+                ? "An amince da bukatar cire kudi"
+                : status === "paid"
+                    ? "An adana tabbacin biyan kudi"
+                    : "An ki amincewa da bukatar cire kudi",
+            withdrawalId,
+            status,
+            demoOnly: true
+        });
+
+    } catch (error) {
+        console.error("WITHDRAWAL REVIEW ERROR:", error);
+
+        if (error.code === "WITHDRAWAL_NOT_FOUND") {
+            return res.status(404).json({
+                message: "Ba a sami bukatar cire kudin ba"
             });
         }
 
-        const rows = db.exec(`
-            SELECT id, user_id, amount, status, withdrawal_type,
-                   wallet_debited_at, wallet_refunded_at
-            FROM withdrawals WHERE id = ${withdrawalId}
-        `);
-
-        if (!rows.length || !rows[0].values.length) {
-            return res.status(404).json({ message: "Ba a sami bukatar cire kudin ba" });
-        }
-
-        const columns = rows[0].columns;
-        const values = rows[0].values[0];
-        const withdrawal = Object.fromEntries(columns.map((key, i) => [key, values[i]]));
-
-        const oldStatus = withdrawal.status;
-        const allowed =
-            (oldStatus === "pending" && ["approved", "rejected"].includes(status)) ||
-            (oldStatus === "approved" && status === "paid");
-
-        if (!allowed) {
+        if (error.code === "STATUS_CHANGED") {
             return res.status(409).json({
                 message: "Ba za a iya canza wannan matsayin ba"
             });
         }
 
-        const isWalletWithdrawal = withdrawal.withdrawal_type === "general";
-        const amount = Number(withdrawal.amount);
-        const userId = Number(withdrawal.user_id);
-
-        db.run("BEGIN IMMEDIATE TRANSACTION");
-
-        try {
-            // Legacy requests are debited once when approved or paid.
-            if (isWalletWithdrawal &&
-                status !== "rejected" &&
-                !withdrawal.wallet_debited_at) {
-
-                const walletRows = db.exec(
-                    "SELECT id, balance FROM wallets WHERE user_id = " + userId
-                );
-
-                if (!walletRows.length || !walletRows[0].values.length ||
-                    Number(walletRows[0].values[0][1]) < amount) {
-                    throw new Error("WALLET_INSUFFICIENT");
-                }
-
-                const walletId = Number(walletRows[0].values[0][0]);
-
-                db.run(
-                    "UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?",
-                    [amount, walletId, amount]
-                );
-
-                if (db.getRowsModified() !== 1) {
-                    throw new Error("WALLET_INSUFFICIENT");
-                }
-
-                db.run(`
-                    INSERT INTO wallet_ledger
-                    (wallet_id, user_id, entry_type, direction, amount,
-                     reference_type, reference_id, idempotency_key, description)
-                    VALUES (?, ?, 'withdrawal', 'debit', ?, 'withdrawal', ?, ?, ?)
-                `, [
-                    walletId, userId, amount, withdrawalId,
-                    `withdrawal:${withdrawalId}:debit`,
-                    "Débit ancien retrait"
-                ]);
-
-                db.run(
-                    "UPDATE withdrawals SET wallet_debited_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    [withdrawalId]
-                );
-            }
-
-            // Refund a new wallet withdrawal once if rejected.
-            if (isWalletWithdrawal &&
-                status === "rejected" &&
-                withdrawal.wallet_debited_at &&
-                !withdrawal.wallet_refunded_at) {
-
-                const walletRows = db.exec(
-                    "SELECT id FROM wallets WHERE user_id = " + userId
-                );
-
-                if (!walletRows.length || !walletRows[0].values.length) {
-                    throw new Error("WALLET_NOT_FOUND");
-                }
-
-                const walletId = Number(walletRows[0].values[0][0]);
-
-                db.run(
-                    "UPDATE wallets SET balance = balance + ? WHERE id = ?",
-                    [amount, walletId]
-                );
-
-                if (db.getRowsModified() !== 1) {
-                    throw new Error("WALLET_NOT_FOUND");
-                }
-
-                db.run(`
-                    INSERT INTO wallet_ledger
-                    (wallet_id, user_id, entry_type, direction, amount,
-                     reference_type, reference_id, idempotency_key, description)
-                    VALUES (?, ?, 'withdrawal_refund', 'credit', ?, 'withdrawal', ?, ?, ?)
-                `, [
-                    walletId, userId, amount, withdrawalId,
-                    `withdrawal:${withdrawalId}:refund`,
-                    "Remboursement retrait refusé"
-                ]);
-
-                db.run(
-                    "UPDATE withdrawals SET wallet_refunded_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    [withdrawalId]
-                );
-            }
-
-            if (status === "paid") {
-                db.run(`
-                    UPDATE withdrawals
-                    SET status = ?, reviewed_at = CURRENT_TIMESTAMP,
-                        paid_at = CURRENT_TIMESTAMP, payment_reference = ?
-                    WHERE id = ? AND status = 'approved'
-                `, [status, payment_reference.trim(), withdrawalId]);
-            } else {
-                db.run(`
-                    UPDATE withdrawals
-                    SET status = ?, reviewed_at = CURRENT_TIMESTAMP
-                    WHERE id = ? AND status = 'pending'
-                `, [status, withdrawalId]);
-            }
-
-            if (db.getRowsModified() !== 1) {
-                throw new Error("STATUS_CHANGED");
-            }
-
-            if (withdrawal.withdrawal_type === "principal") {
-                if (status === "rejected") {
-                    db.run(
-                        "UPDATE investments SET principal_withdrawal_id = NULL WHERE principal_withdrawal_id = ?",
-                        [withdrawalId]
-                    );
-                    db.run(`
-                        UPDATE investment_profit_periods
-                        SET status = 'available', withdrawal_id = NULL
-                        WHERE withdrawal_id = ? AND status = 'pending'
-                    `, [withdrawalId]);
-                } else if (status === "paid") {
-                    db.run(`
-                        UPDATE investments
-                        SET principal_withdrawn_at = CURRENT_TIMESTAMP,
-                            principal_withdrawal_id = NULL
-                        WHERE principal_withdrawal_id = ?
-                    `, [withdrawalId]);
-                    db.run(`
-                        UPDATE investment_profit_periods
-                        SET status = 'paid', claimed_at = CURRENT_TIMESTAMP
-                        WHERE withdrawal_id = ? AND status = 'pending'
-                    `, [withdrawalId]);
-                }
-            }
-
-            db.run(`
-                INSERT INTO admin_actions
-                (entity_type, entity_id, action, actor, payment_reference)
-                VALUES (?, ?, ?, ?, ?)
-            `, [
-                "withdrawal", withdrawalId, status,
-                req.adminName || "admin",
-                status === "paid" ? payment_reference.trim() : null
-            ]);
-
-            db.run("COMMIT");
-            saveDatabase();
-
-            return res.json({
-                message: status === "approved"
-                    ? "An amince da bukatar cire kudi"
-                    : status === "paid"
-                        ? "An adana tabbacin biyan kudi"
-                        : "An ki amincewa da bukatar cire kudi",
-                withdrawalId,
-                status,
-                demoOnly: true
+        if (error.code === "WALLET_INSUFFICIENT") {
+            return res.status(409).json({
+                message: "Solde insuffisant pour valider cet ancien retrait."
             });
-
-        } catch (transactionError) {
-            db.run("ROLLBACK");
-
-            if (transactionError.message === "WALLET_INSUFFICIENT") {
-                return res.status(409).json({
-                    message: "Solde insuffisant pour valider cet ancien retrait."
-                });
-            }
-
-            throw transactionError;
         }
-    } catch (error) {
-        console.error("WITHDRAWAL REVIEW ERROR:", error);
+
+        if (error.code === "WALLET_NOT_FOUND") {
+            return res.status(409).json({
+                message: "An kasa samun wallet domin mayar da kudin."
+            });
+        }
+
+        if (error.code === "REFERRAL_WALLET_NOT_FOUND") {
+            return res.status(409).json({
+                message: "An kasa samun wallet na parrainage domin mayar da kudin."
+            });
+        }
+
         return res.status(500).json({
             message: "An samu kuskure wajen duba bukatar cire kudi"
         });
@@ -1942,114 +2399,214 @@ app.patch("/admin/withdrawals/:id", requireAdmin, (req, res) => {
 });
 
 // ADMIN: APPROVE OR REJECT DEPOSIT
-app.patch("/admin/deposits/:id", requireAdmin, (req, res) => {
+// ADMIN: APPROVE OR REJECT DEPOSIT
+app.patch("/admin/deposits/:id", requireAdmin, async (req, res) => {
+    const depositId = Number(req.params.id);
+    const { status } = req.body;
+
+    if (!Number.isInteger(depositId) || depositId <= 0) {
+        return res.status(400).json({ message: "Deposit ID bai dace ba" });
+    }
+
+    if (!["approved", "rejected"].includes(status)) {
+        return res.status(400).json({ message: "Status bai dace ba" });
+    }
+
     try {
-        const depositId = Number(req.params.id);
-        const { status } = req.body;
+        await postgres.withTransaction(async (client) => {
+            const result = await client.query(
+                `SELECT id, user_id, amount, status
+                 FROM deposits
+                 WHERE id = $1
+                 FOR UPDATE`,
+                [depositId]
+            );
 
-        if (!Number.isInteger(depositId) || depositId <= 0) {
-            return res.status(400).json({
-                message: "Deposit ID bai dace ba"
-            });
-        }
+            if (result.rows.length === 0) {
+                const error = new Error("DEPOSIT_NOT_FOUND");
+                error.code = "DEPOSIT_NOT_FOUND";
+                throw error;
+            }
 
-        if (!["approved", "rejected"].includes(status)) {
-            return res.status(400).json({
-                message: "Status bai dace ba"
-            });
-        }
+            const deposit = result.rows[0];
 
-        const statement = db.prepare(
-            "SELECT id, user_id, amount, status FROM deposits WHERE id = ?"
-        );
-        statement.bind([depositId]);
+            if (deposit.status !== "pending") {
+                const error = new Error("DEPOSIT_ALREADY_REVIEWED");
+                error.code = "DEPOSIT_ALREADY_REVIEWED";
+                throw error;
+            }
 
-        let deposit = null;
-        if (statement.step()) {
-            deposit = statement.getAsObject();
-        }
-        statement.free();
+            const updated = await client.query(
+                `UPDATE deposits
+                 SET status = $1,
+                     reviewed_at = CURRENT_TIMESTAMP::text
+                 WHERE id = $2 AND status = 'pending'
+                 RETURNING id`,
+                [status, depositId]
+            );
 
-        if (!deposit) {
-            return res.status(404).json({
-                message: "Ba a sami bukatar dépôt ba"
-            });
-        }
-
-        if (deposit.status !== "pending") {
-            return res.status(409).json({
-                message: "An riga an duba wannan bukatar"
-            });
-        }
-
-        db.run("BEGIN TRANSACTION");
-
-        try {
-            db.run(`
-                UPDATE deposits
-                SET status = ?, reviewed_at = CURRENT_TIMESTAMP
-                WHERE id = ? AND status = 'pending'
-            `, [status, depositId]);
-
-            if (db.getRowsModified() !== 1) {
-                throw new Error("An riga an canza matsayin deposit");
+            if (updated.rowCount !== 1) {
+                const error = new Error("DEPOSIT_ALREADY_REVIEWED");
+                error.code = "DEPOSIT_ALREADY_REVIEWED";
+                throw error;
             }
 
             if (status === "approved") {
-                db.run(
-                    "INSERT OR IGNORE INTO wallets (user_id, balance) VALUES (?, 0)",
+                await client.query(
+                    `INSERT INTO wallets (user_id, balance)
+                     VALUES ($1, 0)
+                     ON CONFLICT (user_id) DO NOTHING`,
                     [deposit.user_id]
                 );
 
-                const walletStatement = db.prepare(
-                    "SELECT id FROM wallets WHERE user_id = ?"
-                );
-                walletStatement.bind([deposit.user_id]);
-
-                let wallet = null;
-                if (walletStatement.step()) {
-                    wallet = walletStatement.getAsObject();
-                }
-                walletStatement.free();
-
-                if (!wallet) {
-                    throw new Error("Ba a sami Wallet na mai amfani ba");
-                }
-
-                db.run(
-                    "UPDATE wallets SET balance = balance + ? WHERE id = ?",
-                    [deposit.amount, wallet.id]
+                const walletResult = await client.query(
+                    `SELECT id
+                     FROM wallets
+                     WHERE user_id = $1
+                     FOR UPDATE`,
+                    [deposit.user_id]
                 );
 
-                if (db.getRowsModified() !== 1) {
-                    throw new Error("WALLET_CREDIT_FAILED");
+                if (walletResult.rows.length === 0) {
+                    const error = new Error("WALLET_NOT_FOUND");
+                    error.code = "WALLET_NOT_FOUND";
+                    throw error;
                 }
 
-                db.run(`
-                    INSERT INTO wallet_ledger
-                    (wallet_id, user_id, entry_type, direction, amount,
-                     reference_type, reference_id, idempotency_key, description)
-                    VALUES (?, ?, 'deposit', 'credit', ?, 'deposit', ?, ?, ?)
-                `, [
-                    wallet.id,
-                    deposit.user_id,
-                    deposit.amount,
-                    depositId,
-                    "deposit:" + depositId + ":credit",
-                    "Deposit da Admin ya amince da shi"
-                ]);
+                const walletId = Number(walletResult.rows[0].id);
+
+                const existingCredit = await client.query(
+                    `SELECT id
+                     FROM wallet_ledger
+                     WHERE idempotency_key = $1`,
+                    [`deposit:${depositId}:credit`]
+                );
+
+                if (existingCredit.rows.length === 0) {
+                    const credit = await client.query(
+                        `UPDATE wallets
+                         SET balance = balance + $1
+                         WHERE id = $2
+                         RETURNING id`,
+                        [deposit.amount, walletId]
+                    );
+
+                    if (credit.rowCount !== 1) {
+                        const error = new Error("WALLET_CREDIT_FAILED");
+                        error.code = "WALLET_CREDIT_FAILED";
+                        throw error;
+                    }
+
+                    await client.query(
+                        `INSERT INTO wallet_ledger
+                         (wallet_id, user_id, entry_type, direction, amount,
+                          reference_type, reference_id, idempotency_key, description)
+                         VALUES ($1, $2, 'deposit', 'credit', $3,
+                                 'deposit', $4, $5, $6)`,
+                        [
+                            walletId,
+                            deposit.user_id,
+                            deposit.amount,
+                            depositId,
+                            `deposit:${depositId}:credit`,
+                            "Deposit da Admin ya amince da shi"
+                        ]
+                    );
+                }
+
+                // REFERRAL_FIRST_DEPOSIT_REWARD
+                const referredUser = await client.query(
+                    `SELECT referred_by
+                     FROM users
+                     WHERE id = $1
+                     FOR UPDATE`,
+                    [deposit.user_id]
+                );
+
+                const referrerId = referredUser.rows[0]?.referred_by;
+                const amount = Number(deposit.amount);
+
+                if (referrerId && amount >= 2000) {
+                    let rate = 0;
+
+                    if (amount < 15000) rate = 0.05;
+                    else if (amount < 20000) rate = 0.10;
+                    else if (amount < 25000) rate = 0.15;
+                    else rate = 0.20;
+
+                    const rewardAmount = Math.round(amount * rate);
+
+                    await client.query(
+                        `INSERT INTO referral_wallets (user_id, balance)
+                         VALUES ($1, 0)
+                         ON CONFLICT (user_id) DO NOTHING`,
+                        [referrerId]
+                    );
+
+                    const reward = await client.query(
+                        `INSERT INTO referral_rewards
+                         (referrer_user_id, referred_user_id,
+                          deposit_id, deposit_amount, investment_amount,
+                          reward_amount, reward_rate, status)
+                         VALUES ($1, $2, $3, $4, $4, $5, $6, 'credited')
+                         ON CONFLICT (referred_user_id) DO NOTHING
+                         RETURNING id`,
+                        [
+                            referrerId,
+                            deposit.user_id,
+                            depositId,
+                            amount,
+                            rewardAmount,
+                            rate
+                        ]
+                    );
+
+                    if (reward.rowCount === 1) {
+                        const refWallet = await client.query(
+                            `SELECT id FROM referral_wallets
+                             WHERE user_id = $1 FOR UPDATE`,
+                            [referrerId]
+                        );
+
+                        if (refWallet.rowCount !== 1) {
+                            throw new Error("REFERRAL_WALLET_NOT_FOUND");
+                        }
+
+                        const refWalletId = refWallet.rows[0].id;
+
+                        const ledgerEntry = await client.query(
+                            `INSERT INTO referral_ledger
+                             (referral_wallet_id, user_id, entry_type,
+                              direction, amount, reference_type,
+                              reference_id, idempotency_key, description)
+                             VALUES ($1, $2, 'referral_reward', 'credit',
+                                     $3, 'deposit', $4, $5, $6)
+                             ON CONFLICT (idempotency_key) DO NOTHING
+                             RETURNING id`,
+                            [
+                                refWalletId,
+                                referrerId,
+                                rewardAmount,
+                                depositId,
+                                `referral_reward:${depositId}`,
+                                "Ladan parrainage bayan amincewa da deposit na farko"
+                            ]
+                        );
+
+                        if (ledgerEntry.rowCount === 1) {
+                            await client.query(
+                                `UPDATE referral_wallets
+                                 SET balance = balance + $1
+                                 WHERE id = $2`,
+                                [rewardAmount, refWalletId]
+                            );
+                        }
+                    }
+                }
             }
+        });
 
-            db.run("COMMIT");
-            saveDatabase();
-        } catch (transactionError) {
-            try {
-                db.run("ROLLBACK");
-            } catch (_) {}
-            throw transactionError;
-        }
-
-        res.json({
+        return res.json({
             message: status === "approved"
                 ? "An amince da bukatar dépôt kuma an saka kuɗin a Wallet"
                 : "An ki amincewa da bukatar dépôt",
@@ -2058,19 +2615,40 @@ app.patch("/admin/deposits/:id", requireAdmin, (req, res) => {
             demoOnly: true,
             walletCredited: status === "approved"
         });
+
     } catch (error) {
         console.error("DEPOSIT REVIEW ERROR:", error);
-        res.status(500).json({
+
+        if (error.code === "DEPOSIT_NOT_FOUND") {
+            return res.status(404).json({
+                message: "Ba a sami bukatar dépôt ba"
+            });
+        }
+
+        if (error.code === "DEPOSIT_ALREADY_REVIEWED") {
+            return res.status(409).json({
+                message: "An riga an duba wannan bukatar"
+            });
+        }
+
+        if (error.code === "WALLET_NOT_FOUND" ||
+            error.code === "WALLET_CREDIT_FAILED") {
+            return res.status(500).json({
+                message: "An kasa sabunta Wallet."
+            });
+        }
+
+        return res.status(500).json({
             message: "An samu kuskure wajen duba bukatar dépôt"
         });
     }
 });
 
 // ADMIN: ALL DEPOSIT REQUESTS
-app.get("/admin/deposits", requireAdmin, (req, res) => {
+app.get("/admin/deposits", requireAdmin, async (req, res) => {
     try {
-        const result = db.exec(`
-            SELECT
+        const result = await postgres.query(
+            `SELECT
                 deposits.id,
                 deposits.user_id,
                 users.fullname,
@@ -2081,37 +2659,30 @@ app.get("/admin/deposits", requireAdmin, (req, res) => {
                 deposits.receipt_path,
                 deposits.created_at,
                 deposits.reviewed_at
-            FROM deposits
-            JOIN users ON users.id = deposits.user_id
-            ORDER BY deposits.id DESC
-        `);
+             FROM deposits
+             JOIN users ON users.id = deposits.user_id
+             ORDER BY deposits.id DESC`
+        );
 
-        const deposits = [];
+        const deposits = result.rows.map((row) => ({
+            ...row,
+            id: Number(row.id),
+            user_id: Number(row.user_id),
+            amount: Number(row.amount)
+        }));
 
-        if (result.length > 0) {
-            const columns = result[0].columns;
+        return res.json({ deposits, demoOnly: true });
 
-            for (const row of result[0].values) {
-                const item = {};
-                columns.forEach((column, index) => {
-                    item[column] = row[index];
-                });
-                deposits.push(item);
-            }
-        }
-
-        res.json({ deposits, demoOnly: true });
     } catch (error) {
         console.error("ADMIN DEPOSITS ERROR:", error);
-        res.status(500).json({
+        return res.status(500).json({
             message: "An samu kuskure wajen karanta bukatun dépôt"
         });
     }
 });
 
-
 // ADMIN: VIEW DEPOSIT RECEIPT SECURELY
-app.get("/admin/deposits/:id/receipt", requireAdmin, (req, res) => {
+app.get("/admin/deposits/:id/receipt", requireAdmin, async (req, res) => {
     try {
         const depositId = Number(req.params.id);
 
@@ -2121,19 +2692,12 @@ app.get("/admin/deposits/:id/receipt", requireAdmin, (req, res) => {
             });
         }
 
-        const statement = db.prepare(
-            "SELECT receipt_path FROM deposits WHERE id = ?"
+        const result = await postgres.query(
+            "SELECT receipt_path FROM deposits WHERE id = $1",
+            [depositId]
         );
 
-        statement.bind([depositId]);
-
-        let deposit = null;
-
-        if (statement.step()) {
-            deposit = statement.getAsObject();
-        }
-
-        statement.free();
+        const deposit = result.rows[0];
 
         if (!deposit || !deposit.receipt_path) {
             return res.status(404).json({
@@ -2156,47 +2720,48 @@ app.get("/admin/deposits/:id/receipt", requireAdmin, (req, res) => {
             });
         }
 
-        res.sendFile(filePath);
+        return res.sendFile(filePath);
 
     } catch (error) {
         console.error("ADMIN RECEIPT VIEW ERROR:", error);
-        res.status(500).json({
+        return res.status(500).json({
             message: "Une erreur est survenue lors de l’ouverture du reçu."
         });
     }
 });
 
-// DEPOSIT ROUTES
 
-app.post("/deposits", requireUser, (req, res) => {
+// DEPOSIT ROUTES - NEON POSTGRESQL
+
+app.post("/deposits", requireUser, async (req, res) => {
     try {
-        const id = req.userId;
+        const userId = Number(req.userId);
         const value = Number(req.body.amount);
         const paymentMethod = String(req.body.method || "").toLowerCase();
 
         if (!Number.isInteger(value) || value < 1000 || value > 1000000) {
             return res.status(400).json({
-                message: "Adadin kudin dole ya kasance tsakanin 1,000 da 1,000,000 FCFA"
+                message: "Le montant doit être compris entre 1 000 et 1 000 000 FCFA."
             });
         }
 
         if (!["nita", "amana"].includes(paymentMethod)) {
             return res.status(400).json({
-                message: "Hanyar biyan kudi ba ta dace ba"
+                message: "Le mode de paiement sélectionné est invalide."
             });
         }
 
-        db.run(
-            "INSERT INTO deposits (user_id, amount, method) VALUES (?, ?, ?)",
-            [id, value, paymentMethod]
+        const result = await postgres.query(
+            `INSERT INTO deposits (user_id, amount, method)
+             VALUES ($1, $2, $3)
+             RETURNING id`,
+            [userId, value, paymentMethod]
         );
 
-        const result = db.exec("SELECT last_insert_rowid() AS id");
-        const depositId = result[0].values[0][0];
-        saveDatabase();
+        const depositId = Number(result.rows[0].id);
 
-        res.status(201).json({
-            message: "An karbi bukatar saka kudi",
+        return res.status(201).json({
+            message: "Votre demande de dépôt a été enregistrée.",
             depositId,
             amount: value,
             method: paymentMethod,
@@ -2204,32 +2769,41 @@ app.post("/deposits", requireUser, (req, res) => {
         });
     } catch (error) {
         console.error("DEPOSIT ERROR:", error);
-        res.status(500).json({
-            message: "An samu kuskure wajen aika bukatar"
+        return res.status(500).json({
+            message: "Une erreur est survenue lors de l'envoi de votre demande."
         });
     }
 });
 
 
-
 app.post("/deposits/:depositId/receipt", requireUser, (req, res) => {
     console.log("UPLOAD RECEIPT ROUTE HIT:", req.params.depositId);
 
-    uploadReceipt.single("receipt")(req, res, (uploadError) => {
+    uploadReceipt.single("receipt")(req, res, async (uploadError) => {
         if (uploadError) {
             return res.status(400).json({
-                message: uploadError.message || "An kasa karbar reçu."
+                message: uploadError.message || "Impossible de recevoir le reçu."
             });
         }
 
+        const removeUploadedFile = () => {
+            if (req.file && req.file.path && fs.existsSync(req.file.path)) {
+                try {
+                    fs.unlinkSync(req.file.path);
+                } catch (fileError) {
+                    console.error("RECEIPT CLEANUP ERROR:", fileError);
+                }
+            }
+        };
+
         try {
             const depositId = Number(req.params.depositId);
-            const userId = req.userId;
+            const userId = Number(req.userId);
 
             if (!Number.isInteger(depositId) || depositId <= 0) {
-                if (req.file) fs.unlinkSync(req.file.path);
+                removeUploadedFile();
                 return res.status(400).json({
-                    message: "Deposit ID bai dace ba."
+                    message: "L'identifiant du dépôt est invalide."
                 });
             }
 
@@ -2242,9 +2816,9 @@ app.post("/deposits/:depositId/receipt", requireUser, (req, res) => {
             const receiptType = detectReceiptType(req.file.path);
 
             if (!receiptType) {
-                fs.unlinkSync(req.file.path);
+                removeUploadedFile();
                 return res.status(400).json({
-                    message: "Fayil ɗin ba ingantaccen JPG, PNG ko PDF ba ne."
+                    message: "Le fichier doit être un JPG, PNG ou PDF valide."
                 });
             }
 
@@ -2252,164 +2826,229 @@ app.post("/deposits/:depositId/receipt", requireUser, (req, res) => {
             fs.renameSync(req.file.path, verifiedPath);
             req.file.path = verifiedPath;
 
-            const check = db.prepare(
-                "SELECT id FROM deposits WHERE id = ? AND user_id = ? AND status = 'pending'"
+            const check = await postgres.query(
+                `SELECT id
+                 FROM deposits
+                 WHERE id = $1
+                   AND user_id = $2
+                   AND status = 'pending'`,
+                [depositId, userId]
             );
-            check.bind([depositId, userId]);
-            const exists = check.step();
-            check.free();
 
-            if (!exists) {
-                if (req.file && fs.existsSync(req.file.path)) {
-                    fs.unlinkSync(req.file.path);
-                }
+            if (check.rows.length === 0) {
+                removeUploadedFile();
                 return res.status(404).json({
-                    message: "Aucune demande de dépôt en attente de vérification n’a été trouvée."
+                    message: "Aucune demande de dépôt en attente de vérification n'a été trouvée."
                 });
             }
 
             const receiptPath = path.relative(__dirname, req.file.path);
-            db.run(
-                "UPDATE deposits SET receipt_path = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+
+            const updated = await postgres.query(
+                `UPDATE deposits
+                 SET receipt_path = $1
+                 WHERE id = $2
+                   AND user_id = $3
+                   AND status = 'pending'
+                 RETURNING id`,
                 [receiptPath, depositId, userId]
             );
 
-            if (db.getRowsModified() !== 1) {
-                if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+            if (updated.rows.length !== 1) {
+                removeUploadedFile();
                 return res.status(409).json({
                     message: "Cette demande de dépôt a déjà été modifiée."
                 });
             }
 
-            saveDatabase();
-
-            res.json({
-                message: "An aika reçu cikin nasara. Ana jiran Admin ya duba.",
+            return res.json({
+                message: "Votre reçu a été envoyé avec succès. En attente de vérification par l'administrateur.",
                 depositId,
                 status: "pending"
             });
         } catch (error) {
-            if (req.file && fs.existsSync(req.file.path)) {
-                fs.unlinkSync(req.file.path);
-            }
-
+            removeUploadedFile();
             console.error("RECEIPT UPLOAD ERROR:", error);
-            res.status(500).json({
-                message: "An samu matsala wajen adana reçu."
+            return res.status(500).json({
+                message: "Une erreur est survenue lors de l'enregistrement du reçu."
             });
         }
     });
 });
 
-app.get("/deposits/:userId", requireUser, (req, res) => {
+
+app.get("/deposits/:userId", requireUser, async (req, res) => {
     try {
-        const userId = req.userId;
+        const userId = Number(req.userId);
 
-        const statement = db.prepare(
-            "SELECT id, amount, method, status, created_at FROM deposits WHERE user_id = ? ORDER BY id DESC"
+        const result = await postgres.query(
+            `SELECT id, amount, method, status, created_at
+             FROM deposits
+             WHERE user_id = $1
+             ORDER BY id DESC`,
+            [userId]
         );
-        statement.bind([userId]);
 
-        const deposits = [];
-        while (statement.step()) {
-            deposits.push(statement.getAsObject());
-        }
+        const deposits = result.rows.map(row => ({
+            ...row,
+            id: Number(row.id),
+            amount: Number(row.amount)
+        }));
 
-        statement.free();
-        res.json({ deposits });
+        return res.json({ deposits });
     } catch (error) {
         console.error("DEPOSIT HISTORY ERROR:", error);
-        res.status(500).json({
-            message: "An samu kuskure wajen duba tarihin"
+        return res.status(500).json({
+            message: "Une erreur est survenue lors du chargement de l'historique."
         });
     }
 });
 
-// USER WALLET - READ ONLY
-app.get("/wallet", requireUser, (req, res) => {
+
+// USER WALLET - READ ONLY - NEON POSTGRESQL
+app.get("/wallet", requireUser, async (req, res) => {
     try {
-        const walletStatement = db.prepare(
-            "SELECT id, balance FROM wallets WHERE user_id = ?"
+        const userId = Number(req.userId);
+
+        const walletResult = await postgres.query(
+            "SELECT id, balance FROM wallets WHERE user_id = $1",
+            [userId]
         );
 
-        walletStatement.bind([req.userId]);
-
-        let wallet = null;
-        if (walletStatement.step()) {
-            wallet = walletStatement.getAsObject();
-        }
-        walletStatement.free();
-
-        if (!wallet) {
+        if (walletResult.rows.length === 0) {
             return res.status(404).json({
-                message: "Aucun portefeuille n’a été trouvé pour ce compte."
+                message: "Aucun portefeuille n'a été trouvé pour ce compte."
             });
         }
 
-        const totalsStatement = db.prepare(
+        const wallet = {
+            id: Number(walletResult.rows[0].id),
+            balance: Number(walletResult.rows[0].balance)
+        };
+
+        const totalsResult = await postgres.query(
             `SELECT
                 COALESCE(SUM(CASE WHEN direction = 'credit' THEN amount ELSE 0 END), 0) AS total_credits,
                 COALESCE(SUM(CASE WHEN direction = 'debit' THEN amount ELSE 0 END), 0) AS total_debits
              FROM wallet_ledger
-             WHERE user_id = ?`
+             WHERE user_id = $1`,
+            [userId]
         );
 
-        totalsStatement.bind([req.userId]);
-        totalsStatement.step();
-        const totals = totalsStatement.getAsObject();
-        totalsStatement.free();
-
-        const historyStatement = db.prepare(
+        const historyResult = await postgres.query(
             `SELECT entry_type, direction, amount, reference_type,
                     reference_id, description, created_at
              FROM wallet_ledger
-             WHERE user_id = ?
+             WHERE user_id = $1
              ORDER BY id DESC
-             LIMIT 50`
+             LIMIT 50`,
+            [userId]
         );
 
-        historyStatement.bind([req.userId]);
-        const history = [];
+        const totals = totalsResult.rows[0];
 
-        while (historyStatement.step()) {
-            history.push(historyStatement.getAsObject());
-        }
-        historyStatement.free();
+        const history = historyResult.rows.map(row => ({
+            ...row,
+            amount: Number(row.amount),
+            reference_id: row.reference_id === null
+                ? null
+                : Number(row.reference_id)
+        }));
 
-        res.json({
+        return res.json({
             wallet,
-            totalCredits: totals.total_credits,
-            totalDebits: totals.total_debits,
+            totalCredits: Number(totals.total_credits),
+            totalDebits: Number(totals.total_debits),
             history
         });
-
     } catch (error) {
         console.error("WALLET ERROR:", error);
-        res.status(500).json({
-            message: "An samu matsala wajen duba Wallet."
+        return res.status(500).json({
+            message: "Une erreur est survenue lors du chargement du portefeuille."
         });
     }
 });
 
 
-// REFERRAL COUNT - AUTHENTICATED USER ONLY
-app.get("/referrals", requireUser, (req, res) => {
+
+// REFERRAL WALLET - BALANCE AND HISTORY
+app.get("/referral-wallet", requireUser, async (req, res) => {
     try {
-        const st = db.prepare(
-            "SELECT COUNT(*) AS total FROM users WHERE referred_by = ?"
+        const userId = Number(req.userId);
+
+        const walletResult = await postgres.query(
+            `SELECT id, balance
+             FROM referral_wallets
+             WHERE user_id = $1`,
+            [userId]
         );
-        st.bind([Number(req.userId)]);
 
-        let total = 0;
-        if (st.step()) {
-            total = Number(st.getAsObject().total || 0);
+        if (walletResult.rows.length !== 1) {
+            return res.status(404).json({
+                message: "Portefeuille de parrainage introuvable."
+            });
         }
-        st.free();
 
-        res.json({ total });
+        const wallet = walletResult.rows[0];
+
+        const totalsResult = await postgres.query(
+            `SELECT
+                COALESCE(SUM(amount) FILTER (WHERE direction = 'credit'), 0) AS credits,
+                COALESCE(SUM(amount) FILTER (WHERE direction = 'debit'), 0) AS debits
+             FROM referral_ledger
+             WHERE user_id = $1`,
+            [userId]
+        );
+
+        const historyResult = await postgres.query(
+            `SELECT id, entry_type, direction, amount,
+                    reference_type, reference_id, description, created_at
+             FROM referral_ledger
+             WHERE user_id = $1
+             ORDER BY id DESC
+             LIMIT 50`,
+            [userId]
+        );
+
+        return res.json({
+            wallet: {
+                id: Number(wallet.id),
+                balance: Number(wallet.balance)
+            },
+            totalCredits: Number(totalsResult.rows[0].credits),
+            totalDebits: Number(totalsResult.rows[0].debits),
+            history: historyResult.rows
+        });
+    } catch (error) {
+        console.error("REFERRAL WALLET ERROR:", error);
+        return res.status(500).json({
+            message: "Impossible de charger le portefeuille de parrainage."
+        });
+    }
+});
+
+
+// REFERRAL WITHDRAWAL - SEPARATE FROM GENERAL WALLET
+app.post("/referral-withdrawals", requireUser, (req, res) => {
+    return res.status(410).json({
+        message: "Cette méthode de retrait n'est plus disponible. Utilisez le formulaire de retrait principal."
+    });
+});
+
+// REFERRAL COUNT - AUTHENTICATED USER ONLY - NEON POSTGRESQL
+app.get("/referrals", requireUser, async (req, res) => {
+    try {
+        const result = await postgres.query(
+            "SELECT COUNT(*) AS total FROM users WHERE referred_by = $1",
+            [Number(req.userId)]
+        );
+
+        return res.json({
+            total: Number(result.rows[0].total || 0)
+        });
     } catch (error) {
         console.error("REFERRAL COUNT ERROR:", error);
-        res.status(500).json({
+        return res.status(500).json({
             message: "Impossible de charger les invitations."
         });
     }
@@ -2427,14 +3066,16 @@ app.use((error, req, res, next) => {
 // START SERVER
 async function startServer() {
     try {
-        db = await startDatabase();
+        const databaseInfo = await postgres.healthCheck();
+
+        console.log("Neon PostgreSQL connected successfully!");
+        console.log("Database:", databaseInfo.database);
 
         app.listen(process.env.PORT || 3000, "0.0.0.0", () => {
             console.log(`APP INVESTISSEMENT running on port ${process.env.PORT || 3000}`);
         });
-
     } catch (error) {
-        console.error("SERVER START ERROR:", error);
+        console.error("NEON DATABASE CONNECTION ERROR:", error);
         process.exit(1);
     }
 }
