@@ -136,6 +136,11 @@ const [depositReceipt, setDepositReceipt] = useState(null);
   const [withdrawMethod, setWithdrawMethod] = useState("mobile_money");
   const [accountNumber, setAccountNumber] = useState("");
   const [withdrawals, setWithdrawals] = useState([]);
+  const [referralWallet, setReferralWallet] = useState(null);
+  const [referralHistory, setReferralHistory] = useState([]);
+
+
+
   const [withdrawalEligibility, setWithdrawalEligibility] = useState(null);
 
   const [loginMode, setLoginMode] = useState(() =>
@@ -270,7 +275,8 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       withdrawRejected: "Votre demande a été refusée. Contactez l'administrateur.",
       unknownStatus: "Statut de demande inconnu.",
       communityIntro: "Rejoignez la communauté APP INVESTISSEMENT.",
-      whatsappInfo: "Le lien du groupe WhatsApp sera ajouté après la finalisation de l'application.",
+      whatsappInfo: "Rejoignez notre groupe WhatsApp officiel pour recevoir nos annonces et actualités.",
+      whatsappJoin: "Rejoindre le groupe WhatsApp",
       telegramInfo: "Suivez notre canal officiel pour recevoir les annonces et les actualités de l’application.",
       telegramJoin: "Rejoindre le canal Telegram",
       comingSoon: "Lien bientôt disponible",
@@ -459,7 +465,8 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       withdrawRejected: 'An ƙi buƙatarka. Tuntuɓi mai gudanarwa.',
       unknownStatus: 'Matsayin buƙatar bai bayyana ba.',
       communityIntro: "Kasance cikin al'ummar APP INVESTISSEMENT.",
-      whatsappInfo: 'Za a saka hanyar shiga ƙungiyar WhatsApp bayan kammala manhajar.',
+      whatsappInfo: 'Shiga ƙungiyar WhatsApp ɗinmu ta hukuma domin samun sanarwa da sabbin bayanai.',
+      whatsappJoin: 'Shiga Group ɗin WhatsApp',
       telegramInfo: 'Bi Channel ɗinmu na hukuma domin samun sanarwa da sabbin bayanai.',
       telegramJoin: 'Shiga Channel na Telegram',
       comingSoon: 'Za a samu nan ba da jimawa ba',
@@ -648,7 +655,8 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       withdrawRejected: "تم رفض طلبك. تواصل مع المسؤول لمعرفة السبب.",
       unknownStatus: "حالة الطلب غير معروفة.",
       communityIntro: "انضم إلى مجتمع APP INVESTISSEMENT.",
-      whatsappInfo: "ستتم إضافة رابط مجموعة واتساب بعد الانتهاء من التطبيق.",
+      whatsappInfo: "انضم إلى مجموعة واتساب الرسمية لتلقي الإعلانات وآخر الأخبار.",
+      whatsappJoin: "انضم إلى مجموعة واتساب",
       telegramInfo: "تابع قناتنا الرسمية لاستلام الإعلانات وآخر أخبار التطبيق.",
       telegramJoin: "انضم إلى قناة تيليجرام",
       comingSoon: "الرابط متاح قريباً",
@@ -945,6 +953,45 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     }
   }
 
+  async function loadReferralWallet() {
+
+    const token = localStorage.getItem("invest_token");
+
+    if (!token) {
+
+      setReferralWallet(null);
+
+      setReferralHistory([]);
+
+      return;
+
+    }
+
+    try {
+
+      const response = await fetch(`${API}/referral-wallet`, {
+
+        headers: { Authorization: token }
+
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) throw new Error(result.message || "Impossible de charger le portefeuille.");
+
+      setReferralWallet(result.wallet || null);
+
+      setReferralHistory(result.history || []);
+
+    } catch (error) {
+
+      console.error("REFERRAL WALLET:", error);
+
+    }
+
+  }
+
+
   async function loadInvestments(userId) {
     try {
       const response = await fetch(`${API}/investments/${userId}`, { headers: { Authorization: localStorage.getItem("invest_token") || "" } });
@@ -1028,6 +1075,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       loadWithdrawalEligibility(user.id);
       loadWallet();
       loadReferralCount();
+      loadReferralWallet();
     } else {
       setWithdrawalEligibility(null);
       setWallet(null);
@@ -1289,7 +1337,12 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       setWithdrawAmount("");
       setAccountNumber("");
       setMessage(result.message || "Votre demande de retrait a été envoyée.");
-      await loadWithdrawals(user.id);
+
+      await Promise.all([
+        loadWallet(),
+        loadReferralWallet(),
+        loadWithdrawals(user.id)
+      ]);
     } catch (error) {
       setMessage(error.message || "Erreur de connexion au serveur.");
     } finally {
@@ -1608,7 +1661,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
       <div className="app">
         <header>
           <div className="brand-header">
-            <img src="/logo.svg" alt="APP INVESTISSEMENT Logo" />
+
           </div>
         </header>
         <main>
@@ -1634,7 +1687,6 @@ const [depositReceipt, setDepositReceipt] = useState(null);
     <div className="app">
       <header>
         <div className="brand-header">
-          <img src="/logo.svg" alt="APP INVESTISSEMENT Logo" />
           
         </div>
 
@@ -1756,77 +1808,96 @@ const [depositReceipt, setDepositReceipt] = useState(null);
           <>
 
             {activePage === "home" && (
-              <section className="page-card page-home new-dashboard">
-  <div className="dashboard-header">
-    <div>
-      <h2>APP INVESTISSEMENT</h2>
-      <p>{t.welcome}, {user.fullname}!</p>
-      <small>{t.phone}: {user.phone}</small>
+  <section className="page-card page-home new-dashboard">
+
+
+    <div className="dashboard-user-card">
+      <span className="dashboard-avatar">👤</span>
+      <div>
+        <strong>{user.fullname}</strong>
+        <small>{t.phone}: {user.phone}</small>
+      </div>
     </div>
-    <span className="dashboard-avatar">👤</span>
-  </div>
 
-  <div className="balance-card">
-    <p>{t.totalBalance}</p>
-    <h1>{Number(wallet?.wallet?.balance || 0).toLocaleString("fr-FR")} FCFA</h1>
-    <small>{t.dashboardSubtitle}</small>
-  </div>
-
-  <div className="dashboard-stats">
-    <div className="dashboard-stat">
-      <span>💰</span>
-      <p>{t.invested}</p>
-      <h3>{total.toLocaleString("fr-FR")} FCFA</h3>
+    <div className="balance-card">
+      <p>
+        {language === "ha" ? "Kuɗin da ke cikin wallet" :
+         language === "ar" ? "رصيد المحفظة" :
+         "Solde du portefeuille"}
+      </p>
+      <h1>{Number(wallet?.wallet?.balance || 0).toLocaleString("fr-FR")} FCFA</h1>
     </div>
-    <div className="dashboard-stat">
-      <span>📈</span>
-      <p>{t.profit}</p>
-      <h3>0 FCFA</h3>
+
+    <div className="dashboard-stats">
+      <div className="dashboard-stat">
+        <span>💰</span>
+        <p>{t.invested}</p>
+        <h3>{total.toLocaleString("fr-FR")} FCFA</h3>
+      </div>
+
+      <div className="dashboard-stat">
+        <span>📈</span>
+        <p>{t.profit}</p>
+        <h3>0 FCFA</h3>
+      </div>
     </div>
-  </div>
 
-  <h3 className="dashboard-section-title">{t.accountActions}</h3>
-
-  <div className="dashboard-actions">
-    {[
-      ["deposit", "💳", t.deposit],
-      ["invest", "📈", t.investTitle],
-      ["withdraw", "💸", t.withdrawTitle],
-      ["search", "🔍", t.searchTitle],
-      ["community", "👥", t.communityTitle],
-    ].map(([page, icon, label]) => (
-      <button
-        type="button"
-        className="dashboard-action"
-        key={page}
-        onClick={() => setActivePage(page)}
-      >
-        <span>{icon}</span>
-        <strong>{label}</strong>
-      </button>
-    ))}
-  </div>
-
-
-  <div className="community-card invite-card">
-    <h3>
-      <button type="button" onClick={copyReferralLink}>
-        {language === "ar" ? "دعوة الأصدقاء" : "Inviter des amis"}
-      </button>
+    <h3 className="dashboard-section-title">
+      {language === "ha" ? "Ayyukan asusunka" :
+       language === "ar" ? "خدمات الحساب" :
+       "Mes opérations"}
     </h3>
 
-    <div className="stat-card">
-      <h3>
-        {language === "fr" ? "Personnes invitées" :
-         language === "ar" ? "الأشخاص المدعوون" :
-         "Mutanen da ka gayyata"}
-      </h3>
-      <strong>{referralCount}</strong>
+    <div className="dashboard-actions">
+      {[
+        ["deposit", "💳", t.deposit],
+        ["withdraw", "💸", t.withdrawTitle],
+        ["invest", "📈", t.investTitle],
+        ["history", "🕘", language === "ha" ? "Tarihi" :
+          language === "ar" ? "السجل" : "Historique"],
+        ["community", "👥", t.communityTitle],
+      ].map(([page, icon, label]) => (
+        <button
+          type="button"
+          className="dashboard-action"
+          key={page}
+          onClick={() => setActivePage(page)}
+        >
+          <span>{icon}</span>
+          <strong>{label}</strong>
+        </button>
+      ))}
     </div>
-  </div>
 
-</section>
-            )}
+    <div className="community-card invite-card">
+      <h3>
+        <button type="button" onClick={copyReferralLink}>
+          {language === "ar" ? "دعوة الأصدقاء" : "Inviter des amis"}
+        </button>
+      </h3>
+
+      <div className="referral-summary">
+        <div className="referral-summary-item">
+          <strong>{referralCount}</strong>
+          <small>
+            {language === "fr" ? "Personnes invitées" :
+             language === "ar" ? "الأشخاص المدعوون" :
+             "Mutanen da ka gayyata"}
+          </small>
+        </div>
+        <div className="referral-summary-item">
+          <strong>{Number(referralWallet?.balance || 0).toLocaleString("fr-FR")} FCFA</strong>
+          <small>
+            {language === "fr" ? "Solde de parrainage" :
+             language === "ar" ? "رصيد الإحالات" :
+             "Kuɗin gayyata"}
+          </small>
+        </div>
+      </div>
+    </div>
+
+  </section>
+)}
 
             {activePage === "deposit" && (
         <section className="page-card page-deposit">
@@ -2045,106 +2116,44 @@ const [depositReceipt, setDepositReceipt] = useState(null);
         </section>
       )}
 
-            {activePage === "withdraw" && (
-              <section className="page-card page-withdraw">
-                <h2>{t.withdrawTitle}</h2>
-                <p>{t.demoWarning}</p>
+      {activePage === "withdraw" && (
+        <section className="page-card page-withdraw">
+          <h2>{t.withdrawTitle}</h2>
+          <p>{t.withdrawMinimum}</p>
 
-                <div className="stat-card">
-                  <h3>
-                    {t.withdrawEligibility}
-                  </h3>
-                  <p>
-                    {t.withdrawMinimum}
-                  </p>
-                  {withdrawalEligibility &&
-                  Number.isFinite(Number(withdrawalEligibility.waitingDays)) &&
-                  withdrawalEligibility.eligibleDate &&
-                  !Number.isNaN(new Date(withdrawalEligibility.eligibleDate).getTime()) ? (
-                    <>
-                      <p>
-                        {t.waitingTime}
-                        {" "}{withdrawalEligibility.waitingDays} {t.days}
-                      </p>
-                      <p>
-                        {t.eligibleDate}
-                        {" "}
-                        {new Date(withdrawalEligibility.eligibleDate).toLocaleString(
-                          language === "fr" ? "fr-FR" : language === "ar" ? "ar" : "fr-FR"
-                        )}
-                      </p>
-                      <p>
-                        {withdrawalEligibility.eligible
-                          ? t.waitingComplete
-                          : t.waitingIncomplete}
-                      </p>
-                    </>
-                  ) : (
-                    <p>{t.noInvestmentData}</p>
-                  )}
-                </div>
+          <form onSubmit={requestWithdrawal}>
+            <input
+              type="number"
+              min="1000"
+              step="1"
+              placeholder={t.withdrawAmount}
+              value={withdrawAmount}
+              onChange={(e) => setWithdrawAmount(e.target.value)}
+              required
+            />
 
-                <form onSubmit={requestWithdrawal}>
-                  <input
-                    type="number"
-                    min="1000"
-                    step="1"
-                    placeholder={t.withdrawAmount}
-                    value={withdrawAmount}
-                    onChange={(e) => setWithdrawAmount(e.target.value)}
-                    required
-                  />
-                  <select
-                    value={withdrawMethod}
-                    onChange={(e) => setWithdrawMethod(e.target.value)}
-                  >
-                    <option value="mobile_money">NITA</option>
-                    <option value="bank">AMANA</option>
-                  </select>
-                  <input
-                    type="text"
-                    placeholder={t.accountNumber}
-                    value={accountNumber}
-                    onChange={(e) => setAccountNumber(e.target.value)}
-                    required
-                  />
-                  <button type="submit" disabled={loading}>
-                    {loading ? "..." : t.requestWithdrawal}
-                  </button>
-                </form>
-              
-                <div className="stat-card">
-                  <h3>{t.principalTitle}</h3>
-                  <p>
-                    {t.principalInfo}
-                  </p>
-                  <p>
-                    {t.unclaimedInfo}
-                  </p>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={requestPrincipalWithdrawal}
-                  >
-                    {loading ? "..." : t.requestPrincipal}
-                  </button>
-                  <small>
-                    {t.simulationNotice}
-                  </small>
-                </div>
+            <select
+              value={withdrawMethod}
+              onChange={(e) => setWithdrawMethod(e.target.value)}
+            >
+              <option value="mobile_money">NITA</option>
+              <option value="bank">AMANA</option>
+            </select>
 
-                <div className="stat-card">
-                  <h3>{t.weeklyAvailable}</h3>
-                  <strong>{Number(availableProfit).toLocaleString("fr-FR")} FCFA</strong>
-                  <p>{t.weeklyCalculated}</p>
-                  <button type="button" disabled={loading || Number(availableProfit) <= 0}
-                    onClick={requestProfitWithdrawal}>
-                    {loading ? "..." : t.requestProfit}
-                  </button>
-                  <small>{t.simulationNotice}</small>
-                </div>
-</section>
-            )}
+            <input
+              type="text"
+              placeholder={t.accountNumber}
+              value={accountNumber}
+              onChange={(e) => setAccountNumber(e.target.value)}
+              required
+            />
+
+            <button type="submit" disabled={loading}>
+              {loading ? "..." : t.requestWithdrawal}
+            </button>
+          </form>
+        </section>
+      )}
 
             {activePage === "search" && (
               <section className="page-card page-search">
@@ -2248,7 +2257,14 @@ const [depositReceipt, setDepositReceipt] = useState(null);
           <div className="community-card whatsapp-card">
             <h3>WhatsApp Group</h3>
             <p>{t.whatsappInfo}</p>
-            <button type="button" disabled>{t.comingSoon}</button>
+            <a
+              className="community-link"
+              href="https://chat.whatsapp.com/JKIuhekvXZoAX0hj5azPcB?s=cl&p=a&iam=2"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t.whatsappJoin}
+            </a>
           </div>
 
           <div className="community-card telegram-card">
