@@ -1568,3 +1568,21 @@ nav.user-nav.bottom-nav button.nav-active {
     font-size: 12px !important;
   }
 }
+
+
+.apk-download-link {
+  display: block;
+  width: fit-content;
+  margin: 18px auto;
+  padding: 12px 22px;
+  border-radius: 10px;
+  background: #16834a;
+  color: #ffffff;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+}
+
+.apk-download-link:hover {
+  background: #116b3c;
+}

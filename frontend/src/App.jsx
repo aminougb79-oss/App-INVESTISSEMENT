@@ -1773,6 +1773,15 @@ const [depositReceipt, setDepositReceipt] = useState(null);
                       </button>
                     </form>
 
+                    <a
+                      className="apk-download-link"
+                      href="https://github.com/aminougb79-oss/App-INVESTISSEMENT/releases/latest/download/APP-INVESTISSEMENT.apk"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {t.downloadApk}
+                    </a>
+
                     <button className="create-account-small" type="button" onClick={() => {
                       setShowRegister(true);
                       setMessage("");
