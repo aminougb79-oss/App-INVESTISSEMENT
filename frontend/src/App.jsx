@@ -799,7 +799,7 @@ const [depositReceipt, setDepositReceipt] = useState(null);
   function getReferralLink() {
     const code = user?.referralCode;
     if (!code) return "";
-    return `${window.location.origin}/?ref=${encodeURIComponent(code)}`;
+    return `https://app-investissement-web.onrender.com/?ref=${encodeURIComponent(code)}`;
   }
 
   async function copyReferralLink() {
